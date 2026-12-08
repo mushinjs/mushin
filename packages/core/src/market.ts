@@ -41,8 +41,10 @@ export interface MarketEntry {
   next?: string
   /** Recent versions, newest first, for picking one that runs on this Mushin.js. */
   versions?: MarketVersion[]
-  /** Downloads in the last week. */
+  /** Downloads in the last week. Older indexes only: npm's search reported it, and too high. */
   downloads?: number
+  /** Downloads in the last 30 days, from npmmirror (whole days, UTC), as Koishi's market counts them. */
+  monthlyDownloads?: { count: number; source: 'npmmirror'; from: string; to: string }
   /** When the latest version was published. */
   updatedAt?: string
   license?: string
@@ -141,7 +143,6 @@ export function entryFromVersion(doc: VersionDoc, found?: SearchObject): MarketE
     optional: manifest.optional,
     version: doc.version,
     versions: [{ version: doc.version, mushin: manifest.requires?.mushin }],
-    downloads: found?.downloads?.weekly,
     updatedAt: found?.package.date,
     license: doc.license,
     repository: repoUrl(doc.repository) ?? found?.package.links?.repository,
@@ -163,11 +164,39 @@ async function getJson(fetcher: Fetch, url: string) {
   return response.json()
 }
 
+/** npmmirror's download counts by day, which the market index uses too. */
+export const MIRROR_DOWNLOADS_API = 'https://registry.npmmirror.com/downloads/range/'
+
+/** The `days` whole days before today (UTC), as the download APIs name dates. */
+export function lastDays(days: number, now = new Date()) {
+  const day = (offset: number) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - offset)).toISOString().slice(0, 10)
+  return { from: day(days), to: day(1) }
+}
+
+/** A package's downloads from npmmirror over a range of days, summed; undefined when the mirror does not say. */
+export async function mirrorDownloads(name: string, range: { from: string; to: string }, options: { fetch?: Fetch; api?: string } = {}) {
+  try {
+    const result = await getJson(options.fetch ?? (fetch as Fetch), `${base(options.api ?? MIRROR_DOWNLOADS_API)}${range.from}:${range.to}/${name}`)
+    if (!Array.isArray(result?.downloads)) return undefined
+    return (result.downloads as { downloads?: unknown }[]).reduce((sum, day) => sum + (Number(day?.downloads) || 0), 0)
+  } catch {
+    return undefined
+  }
+}
+
+/** The downloads to show for an entry: the last 30 days from npmmirror, else an older index's weekly count. */
+export function downloadsOf(entry: Pick<MarketEntry, 'downloads' | 'monthlyDownloads'>) {
+  if (entry.monthlyDownloads) return { ...entry.monthlyDownloads, period: 'month' as const }
+  if (entry.downloads !== undefined) return { count: entry.downloads, period: 'week' as const }
+  return undefined
+}
+
 /**
  * The market worked out from the registry: every package with the `mushin-plugin` keyword, with the `mushin`
- * manifest of its latest version (search results do not carry it). Deprecated packages are left out.
+ * manifest of its latest version (search results do not carry it) and its downloads over the last 30 days from
+ * npmmirror. Deprecated packages are left out.
  */
-export async function searchRegistry(options: { registry: string; fetch?: Fetch; limit?: number }): Promise<MarketEntry[]> {
+export async function searchRegistry(options: { registry: string; fetch?: Fetch; limit?: number; downloadsApi?: string }): Promise<MarketEntry[]> {
   const fetcher = options.fetch ?? (fetch as Fetch)
   const registry = base(options.registry)
   const found: SearchObject[] = []
@@ -186,7 +215,16 @@ export async function searchRegistry(options: { registry: string; fetch?: Fetch;
       return undefined
     }
   }))
-  return entries.filter((entry): entry is MarketEntry => !!entry)
+  const listed = entries.filter((entry): entry is MarketEntry => !!entry)
+  // A few at a time; a count the mirror does not give is left out.
+  const range = lastDays(30)
+  for (let i = 0; i < listed.length; i += 8) {
+    await Promise.all(listed.slice(i, i + 8).map(async (entry) => {
+      const count = await mirrorDownloads(entry.name, range, { fetch: fetcher, api: options.downloadsApi })
+      if (count !== undefined) entry.monthlyDownloads = { count, source: 'npmmirror', ...range }
+    }))
+  }
+  return listed
 }
 
 /** The full registry document of a package: every version with its range, the dist-tags, and the README. */

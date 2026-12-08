@@ -10,7 +10,7 @@ import AdapterIcon from '../AdapterIcon.vue'
 import PluginConfig from './PluginConfig.vue'
 import { type PluginUpdateInfo, updates } from '../../updates'
 import { call } from '../../api'
-import { installBlocker, market, type MarketDetail, renderReadme, uninstallPackage } from '../../market'
+import { downloadsOf, installBlocker, market, type MarketDetail, renderReadme, uninstallPackage } from '../../market'
 import type { LogLine } from '../../types'
 
 /** Another plugin's relation to this one, for the dependencies section. */
@@ -328,8 +328,12 @@ defineExpose({ scrollTo })
             <span v-if="item.market.trusted" class="badge trusted" :title="t('market.trustedHint')">{{ t('market.trusted') }}</span>
             <span v-if="item.market.curated" class="badge curated">{{ t('market.curated') }}</span>
           </dd>
-          <template v-if="item.market.downloads !== undefined">
-            <dt>{{ t('market.downloadsLabel') }}</dt><dd>{{ t('market.downloads', { n: item.market.downloads }) }}</dd>
+          <template v-if="downloadsOf(item.market)">
+            <dt>{{ t('market.downloadsLabel') }}</dt>
+            <dd v-if="downloadsOf(item.market)!.period === 'month'" :title="t('market.downloadsSource', { from: item.market.monthlyDownloads!.from, to: item.market.monthlyDownloads!.to })">
+              {{ t('market.downloadsMonth', { n: downloadsOf(item.market)!.count }) }} <span class="faint-inline">npmmirror</span>
+            </dd>
+            <dd v-else>{{ t('market.downloads', { n: downloadsOf(item.market)!.count }) }}</dd>
           </template>
           <template v-if="item.market.license">
             <dt>{{ t('market.license') }}</dt><dd>{{ item.market.license }}</dd>

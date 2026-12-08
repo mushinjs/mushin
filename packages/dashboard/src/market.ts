@@ -28,7 +28,10 @@ export interface MarketItem {
   version: string
   next?: string
   versions?: MarketVersion[]
+  /** Downloads in the last week, in older indexes. */
   downloads?: number
+  /** Downloads in the last 30 days, from npmmirror. */
+  monthlyDownloads?: { count: number; source: 'npmmirror'; from: string; to: string }
   updatedAt?: string
   license?: string
   repository?: string
@@ -88,6 +91,13 @@ export function loadMarket(refresh = false) {
     })
     .finally(() => (market.loading = false))
   return loaded
+}
+
+/** The downloads to show: the last 30 days from npmmirror, else an older index's weekly count. */
+export function downloadsOf(entry: Pick<MarketItem, 'downloads' | 'monthlyDownloads'>) {
+  if (entry.monthlyDownloads) return { ...entry.monthlyDownloads, period: 'month' as const }
+  if (entry.downloads !== undefined) return { count: entry.downloads, period: 'week' as const }
+  return undefined
 }
 
 export const marketEntry = (name: string) => market.listing?.entries.find((entry) => entry.name === name)

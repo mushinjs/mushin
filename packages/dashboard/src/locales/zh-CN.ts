@@ -1190,6 +1190,8 @@ const zhCN: typeof en = {
     builtin: '内置',
     builtinHint: '随 Mushin.js 一起安装：可以停用，不能卸载。',
     downloads: '每周 {n} 次下载',
+    downloadsMonth: '近 30 天 {n} 次下载',
+    downloadsSource: '近 30 天的下载量，来自 npmmirror（{from} 至 {to}）',
     downloadsLabel: '下载量',
     updated: '{time}更新',
     install: '安装',

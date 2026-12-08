@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chooseVersion, entryFromVersion, fetchPackageDetail, isMarketIndex, missingRequirements, searchRegistry } from '../src/market'
+import { chooseVersion, downloadsOf, entryFromVersion, fetchPackageDetail, isMarketIndex, lastDays, mirrorDownloads, missingRequirements, searchRegistry } from '../src/market'
 import type { Fetch } from '../src/packages'
 
 const REGISTRY = 'https://registry.test/'
@@ -55,12 +55,15 @@ describe('the market from npm', () => {
       'mushin-plugin-old/latest': { name: 'mushin-plugin-old', version: '0.1.0', deprecated: 'use weather', mushin: { kind: 'app' } },
       'not-a-plugin/latest': { name: 'not-a-plugin', version: '1.0.0' },
       '@mushinjs%2Fplugin-demo/latest': { name: '@mushinjs/plugin-demo', version: '0.4.0', mushin: { kind: 'app', category: 'example' } },
+      // npmmirror's counts by day; the demo has none there.
+      'mirror/*': { downloads: [{ day: '2026-11-13', downloads: 33 }, { day: '2026-11-14', downloads: 9 }] },
     })
-    const entries = await searchRegistry({ registry: REGISTRY, fetch: fetcher })
+    const entries = await searchRegistry({ registry: REGISTRY, fetch: fetcher, downloadsApi: `${REGISTRY}mirror/` })
     expect(asked[0]).toBe(`${REGISTRY}-/v1/search?text=keywords:mushin-plugin&size=250&from=0`)
     expect(entries.map((entry) => entry.name)).toEqual(['mushin-plugin-weather', '@mushinjs/plugin-demo'])
     expect(entries[0]).toMatchObject({
-      kind: 'app', category: 'feature', version: '1.0.0', downloads: 42, trusted: true, official: false, license: 'MIT',
+      kind: 'app', category: 'feature', version: '1.0.0', trusted: true, official: false, license: 'MIT',
+      monthlyDownloads: { count: 42, source: 'npmmirror' },
       repository: 'https://github.com/a/weather', displayName: { 'zh-CN': '天气' }, versions: [{ version: '1.0.0', mushin: '>=0.4.0' }],
     })
     expect(entries[1]).toMatchObject({ official: true, trusted: false })
@@ -99,5 +102,22 @@ describe('index and requirements', () => {
   it('lists the required plugins an install brings along', () => {
     const installed = new Set(['@mushinjs/plugin-bots'])
     expect(missingRequirements({ requires: { plugins: { '@mushinjs/plugin-bots': '*', 'mushin-plugin-geo': '^1', '@cordisjs/plugin-server': '*' } } }, (name) => installed.has(name))).toEqual(['mushin-plugin-geo'])
+  })
+})
+
+describe('downloads', () => {
+  it('counts the last 30 whole days from npmmirror, and nothing when it does not say', async () => {
+    expect(lastDays(30, new Date('2026-12-08T18:30:00Z'))).toEqual({ from: '2026-11-08', to: '2026-12-07' })
+    const { fetcher, asked } = registry({ 'mirror/2026-11-08:2026-12-07/mushin-plugin-weather': { downloads: [{ day: 'a', downloads: 5 }, { day: 'b', downloads: 7 }] } })
+    const range = { from: '2026-11-08', to: '2026-12-07' }
+    expect(await mirrorDownloads('mushin-plugin-weather', range, { fetch: fetcher, api: `${REGISTRY}mirror/` })).toBe(12)
+    expect(asked.at(-1)).toBe(`${REGISTRY}mirror/2026-11-08:2026-12-07/mushin-plugin-weather`)
+    expect(await mirrorDownloads('missing', range, { fetch: fetcher, api: `${REGISTRY}mirror/` })).toBeUndefined()
+  })
+
+  it('shows the 30-day count first, and the weekly count of an older index when that is all there is', () => {
+    expect(downloadsOf({ downloads: 9, monthlyDownloads: { count: 40, source: 'npmmirror', from: 'a', to: 'b' } })).toMatchObject({ count: 40, period: 'month' })
+    expect(downloadsOf({ downloads: 9 })).toEqual({ count: 9, period: 'week' })
+    expect(downloadsOf({})).toBeUndefined()
   })
 })

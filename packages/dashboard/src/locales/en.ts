@@ -1189,6 +1189,8 @@ export default {
     builtin: 'Built in',
     builtinHint: 'Comes with Mushin.js: it can be turned off, not uninstalled.',
     downloads: '{n} a week',
+    downloadsMonth: '{n} in 30 days',
+    downloadsSource: 'Downloads in the last 30 days, from npmmirror ({from} to {to})',
     downloadsLabel: 'Downloads',
     updated: 'Updated {time}',
     install: 'Install',

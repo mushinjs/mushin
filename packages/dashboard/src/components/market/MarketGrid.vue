@@ -3,7 +3,7 @@ import { Button, Input, Popover, Select, Spin, Toggle, Tooltip, useToast } from 
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { call } from '../../api'
-import { installBlocker, loadMarket, market, type MarketItem } from '../../market'
+import { downloadsOf, installBlocker, loadMarket, market, type MarketItem } from '../../market'
 import { groupOf, GROUPS, type GroupKey } from '../../plugins/groups'
 import { GROUP_ICONS } from '../../plugins/item'
 import { localize } from '../../utils'
@@ -50,7 +50,7 @@ const groups = computed(() => GROUPS.filter((key) => matching.value.some((entry)
 const shown = computed(() => {
   const list = matching.value.filter((entry) => group.value === 'all' || groupOfEntry(entry) === group.value)
   const by: Record<Sort, (a: MarketItem, b: MarketItem) => number> = {
-    downloads: (a, b) => (b.downloads ?? 0) - (a.downloads ?? 0),
+    downloads: (a, b) => (downloadsOf(b)?.count ?? -1) - (downloadsOf(a)?.count ?? -1),
     updated: (a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''),
     name: (a, b) => nameOf(a).localeCompare(nameOf(b), locale.value),
   }
@@ -66,6 +66,12 @@ const relative = (iso?: string) => {
   if (Math.abs(days) < 30) return rtf.format(-days, 'day')
   if (Math.abs(days) < 365) return rtf.format(-Math.round(days / 30), 'month')
   return rtf.format(-Math.round(days / 365), 'year')
+}
+/** What the download count is: the last 30 days on npmmirror, or a week in an older index. */
+function downloadsText(entry: MarketItem) {
+  const value = downloadsOf(entry)
+  if (!value) return ''
+  return value.period === 'month' ? t('market.downloadsSource', { from: value.from, to: value.to }) : t('market.downloads', { n: value.count })
 }
 const compact = (n?: number) => (n === undefined ? '' : new Intl.NumberFormat(locale.value, { notation: 'compact' }).format(n))
 const summary = (text?: string) => (text ?? '').replace(/```[\s\S]*?```/g, '').replace(/[#>*_`[\]]|\(http[^)]*\)/g, '').replace(/\n{2,}/g, '\n').trim().slice(0, 360)
@@ -189,7 +195,7 @@ const NPM = 'https://registry.npmjs.org/'
               </div>
               <!-- Room for the counts of a content pack (flows, tests, pages), which come later. -->
               <div class="foot">
-                <span v-if="entry.downloads !== undefined" class="stat"><span class="i-lucide-download" />{{ compact(entry.downloads) }}</span>
+                <span v-if="downloadsOf(entry)" class="stat" :title="downloadsText(entry)"><span class="i-lucide-download" />{{ compact(downloadsOf(entry)!.count) }}</span>
                 <span v-if="entry.updatedAt" class="stat">{{ relative(entry.updatedAt) }}</span>
                 <span class="spacer" />
                 <Button
