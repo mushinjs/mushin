@@ -1,7 +1,7 @@
 name: Release
 
 # On every push to main that carries changesets:
-#   - every package is published as a snapshot to the `next` tag on npm;
+#   - every package is published as a snapshot to the `next` tag on npm, create-mushin last (scripts/publish.ts);
 #   - the "Version Packages" pull request is opened or updated. Merging it publishes to `latest`.
 # Publishes with npm Trusted Publishing: npm accepts this workflow's GitHub identity (OIDC), so there is
 # no npm token to store, expire or pass two-factor checks. Every package names this repository and
@@ -44,7 +44,8 @@ jobs:
             exit 0
           fi
           pnpm changeset version --snapshot next
-          pnpm changeset publish --tag next --no-git-tag
+          # Stops before publishing when a package is not on npm yet, and publishes create-mushin last.
+          pnpm exec tsx scripts/publish.ts --tag next
           # Put the versions and changelogs back for the next step.
           git checkout -- .
           git clean -fdq -- packages .changeset
@@ -66,7 +67,7 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          pnpm changeset publish | tee publish.log
+          pnpm exec tsx scripts/publish.ts | tee publish.log
           git push origin --tags
 
       # A release of Mushin.js (the CLI carries its version) gets a GitHub Release whose notes collect that version's

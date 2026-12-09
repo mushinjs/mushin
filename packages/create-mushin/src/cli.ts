@@ -1,6 +1,6 @@
 import { relative } from 'node:path'
 import { parseArgs } from 'node:util'
-import { addAgentFiles, addSkills, createApp, detectPackageManager, install, type PackageManager, VERSION } from './index'
+import { addAgentFiles, addSkills, createApp, detectPackageManager, install, type PackageManager, resolveVersion } from './index'
 
 const usage = `Usage: npm create mushin@latest [folder] [-- options]
 
@@ -36,8 +36,11 @@ if (pm !== 'npm' && pm !== 'pnpm') {
 
 const folder = positionals[0] ?? 'my-bot'
 try {
-  console.log(`Creating a Mushin.js ${VERSION} app in ${folder}`)
-  const { dir } = await createApp(folder, { packageManager: pm })
+  // Never write a version the registry does not have: a release published only in part would not install.
+  const { version, warning } = await resolveVersion()
+  if (warning) console.warn(warning)
+  console.log(`Creating a Mushin.js ${version} app in ${folder}`)
+  const { dir } = await createApp(folder, { version, packageManager: pm })
   if (!values['no-install']) {
     console.log(`Installing with ${pm}…`)
     await install(dir, pm)
