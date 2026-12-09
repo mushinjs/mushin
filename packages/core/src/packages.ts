@@ -7,6 +7,7 @@ import { execFile, spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { proxyLabel, updateNetwork, updateRegistries } from './network'
 import { compareVersions, parseVersion, satisfies } from './semver'
 
 export type PackageManager = 'npm' | 'pnpm'
@@ -247,7 +248,10 @@ export interface UpdateReport {
   checkedAt: number
   /** `development`: the app does not install Mushin.js from npm (this repository), so nothing updates from here. */
   mode: 'app' | 'development'
+  /** The registry that answered. */
   registry?: string
+  /** The proxy the check went through, as host:port, and where it was found. */
+  proxy?: { host: string; source: 'env' | 'npm' | 'system' }
   mushin?: MushinUpdate
   plugins: PluginUpdate[]
   error?: string
@@ -262,9 +266,12 @@ export interface CheckOptions {
   /** Installed third-party plugins to check besides the app's dependencies, such as entries in the config. */
   extraPackages?: string[]
   fetch?: Fetch
+  /** The one registry to ask. Without it: the app's npm registry if it names its own, then npmmirror and npm's. */
   registry?: string
+  /** The registries to try in turn, instead of `registry`. */
+  registries?: string[]
   /** Release notes of a version, when they can be had. */
-  notes?: (version: string) => Promise<string | undefined>
+  notes?: (version: string, fetch: Fetch) => Promise<string | undefined>
   now?: () => number
 }
 
@@ -284,13 +291,38 @@ export async function checkUpdates(options: CheckOptions): Promise<UpdateReport>
   const official = Object.keys(deps).filter((name) => name.startsWith('@mushinjs/')).sort()
   if (!official.length) return { checkedAt: now(), mode: 'development', plugins: [] }
 
-  const registry = options.registry ?? await registryUrl(options.baseDir)
-  const fetcher = options.fetch
+  let fetcher = options.fetch
+  let proxy: UpdateReport['proxy']
+  if (!fetcher) {
+    const network = await updateNetwork(options.baseDir)
+    fetcher = network.fetch
+    if (network.proxy) proxy = { host: proxyLabel(network.proxy.url), source: network.proxy.source }
+  }
+  const candidates = options.registries ?? (options.registry ? [options.registry] : updateRegistries(await registryUrl(options.baseDir)))
   const channel = options.channel ?? upgradeTag(options.version)
-  const report: UpdateReport = { checkedAt: now(), mode: 'app', registry, plugins: [] }
+  const report: UpdateReport = { checkedAt: now(), mode: 'app', registry: candidates[0], plugins: [] }
+  if (proxy) report.proxy = proxy
 
-  try {
-    const { tags } = await fetchDistTags('@mushinjs/cli', { registry, fetch: fetcher })
+  // The first registry that answers for @mushinjs/cli answers for the plugins too.
+  let tags: Record<string, string> | undefined
+  const failures: string[] = []
+  for (const candidate of candidates) {
+    try {
+      tags = (await fetchDistTags('@mushinjs/cli', { registry: candidate, fetch: fetcher })).tags
+      report.registry = candidate
+      break
+    } catch (error) {
+      failures.push(candidates.length > 1 ? `${hostOf(candidate)}: ${(error as Error).message}` : (error as Error).message)
+    }
+  }
+  const registry = report.registry!
+
+  if (!tags) {
+    report.error = failures.join('; ')
+    // No registry answered: asking each again for every plugin would only wait out the same timeouts.
+    return report
+  }
+  {
     // The newer of the channel's version and latest: a preview of 0.4 is old once 0.4.0 is out.
     let available = tags[channel]
     if (channel === 'next' && isNewer(tags.latest, available)) available = tags.latest
@@ -303,11 +335,9 @@ export async function checkUpdates(options: CheckOptions): Promise<UpdateReport>
     if (isNewer(available, options.version)) {
       update.available = available
       if (!available!.includes('-')) update.notesUrl = `${RELEASES_URL}/tag/v${available}`
-      update.notes = await options.notes?.(available!).catch(() => undefined)
+      update.notes = await options.notes?.(available!, fetcher).catch(() => undefined)
     }
     report.mushin = update
-  } catch (error) {
-    report.error = (error as Error).message
   }
 
   const thirdParty = new Set([...Object.keys(deps), ...(options.extraPackages ?? [])].filter((name) => !name.startsWith('@mushinjs/') && !name.startsWith('@cordisjs/')))
@@ -329,6 +359,14 @@ export async function checkUpdates(options: CheckOptions): Promise<UpdateReport>
     report.plugins.push(entry)
   }
   return report
+}
+
+function hostOf(url: string) {
+  try {
+    return new URL(url).host
+  } catch {
+    return url
+  }
 }
 
 /** How many updates a report offers: Mushin.js counts once. */

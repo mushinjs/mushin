@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Button, Card, Select, Tooltip, useConfirm, useToast } from '@mushinjs/ui'
+import { Button, Card, Select, Toggle, Tooltip, useConfirm, useToast } from '@mushinjs/ui'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { call } from '../../api'
@@ -31,6 +31,26 @@ async function setChannel(channel: 'auto' | 'latest' | 'next') {
   }
 }
 
+async function setAutoCheck(autoCheck: boolean) {
+  saving.value = true
+  try {
+    await call('system.updateChannel', { autoCheck })
+    await loadUpdates()
+  } catch (error) {
+    message.error((error as Error).message)
+  } finally {
+    saving.value = false
+  }
+}
+
+/** Where the last check asked: the registry's host, and the proxy it went through. */
+const source = computed(() => {
+  const value = info.value
+  if (!value?.registry) return ''
+  const host = value.registry.replace(/^https?:\/\//, '').replace(/\/$/, '')
+  return value.proxy ? t('updates.sourceProxy', { registry: host, proxy: value.proxy.host, from: t(`updates.proxyFrom.${value.proxy.source}`) }) : host
+})
+
 const checkedAt = computed(() => (info.value?.checkedAt ? new Date(info.value.checkedAt).toLocaleString(locale.value) : '—'))
 
 function restart() {
@@ -60,7 +80,13 @@ function restart() {
           <Select class="channel" size="small" :value="info.channel" :options="channels" :loading="saving" @update:value="setChannel" />
         </div>
         <div class="row">
-          <span class="faint">{{ t('updates.checkedAt', { time: checkedAt }) }}</span>
+          <span class="label">{{ t('updates.autoCheck') }}</span>
+          <Toggle size="small" :value="!!info.autoCheck" :disabled="saving || info.autoCheckEnv" @update:value="setAutoCheck" />
+          <span class="faint">{{ info.autoCheckEnv ? t('updates.autoCheckEnv') : info.autoCheck ? t('updates.autoCheckOn') : t('updates.autoCheckOff') }}</span>
+        </div>
+        <div class="row">
+          <span class="faint">{{ info.checkedAt ? t('updates.checkedAt', { time: checkedAt }) : t('updates.neverChecked') }}</span>
+          <span v-if="source" class="faint">{{ t('updates.source', { source }) }}</span>
           <Button size="small" :loading="updates.checking" @click="loadUpdates(true)">{{ t('updates.checkNow') }}</Button>
           <Button v-if="updateCount" size="small" type="primary" :disabled="!info.supervised" @click="dialogOpen = true">{{ t('updates.apply') }}</Button>
         </div>

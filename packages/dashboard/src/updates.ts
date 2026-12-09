@@ -17,7 +17,10 @@ export interface PluginUpdateInfo {
 export interface UpdatesInfo {
   checkedAt: number
   mode: 'app' | 'development'
+  /** The registry that answered the last check. */
   registry?: string
+  /** The proxy the check went through, and where it was found. */
+  proxy?: { host: string; source: 'env' | 'npm' | 'system' }
   mushin?: { current: string; available?: string; channel: 'latest' | 'next'; packages: string[]; notesUrl: string; notes?: string }
   plugins: PluginUpdateInfo[]
   error?: string
@@ -26,6 +29,10 @@ export interface UpdatesInfo {
   /** Started by `mushin start`, so it can restart and update itself. */
   supervised: boolean
   channel: 'auto' | 'latest' | 'next'
+  /** Mushin.js checks by itself every six hours. */
+  autoCheck?: boolean
+  /** MUSHIN_UPDATE_CHECK=0 turned automatic checks off, so the setting cannot turn them on. */
+  autoCheckEnv?: boolean
 }
 
 export interface UpgradeResultInfo {
@@ -76,10 +83,10 @@ export const usableUpdate = (pkg: string) => {
   return found?.available && found.compatible ? found : undefined
 }
 
-export async function loadUpdates(refresh = false) {
+export async function loadUpdates(refresh = false, retry = false) {
   updates.checking = refresh
   try {
-    updates.info = await call<UpdatesInfo>('plugins.updates', { refresh })
+    updates.info = await call<UpdatesInfo>('plugins.updates', retry ? { retry } : { refresh })
     updates.available = true
   } catch {
     updates.available = false
@@ -88,11 +95,33 @@ export async function loadUpdates(refresh = false) {
   }
 }
 
+/** At most this often when the page comes back into view; the app asks the registry only when a check is due. */
+const LOOK_AGAIN = 5 * 60_000
+let lastLook = 0
+
+/** Looks again when the page comes back into view, and right away when the network is back after a failed check. */
+function watchPage() {
+  const look = () => {
+    if (document.visibilityState !== 'visible' || updates.pending || Date.now() - lastLook < LOOK_AGAIN) return
+    lastLook = Date.now()
+    void loadUpdates()
+  }
+  document.addEventListener('visibilitychange', look)
+  window.addEventListener('focus', look)
+  window.addEventListener('online', () => {
+    if (updates.pending) return
+    lastLook = Date.now()
+    void loadUpdates(false, true)
+  })
+}
+
 let loaded = false
 /** Loads once per page load, and shows a result the app left from an update that finished while nobody looked. */
 export function initUpdates() {
   if (loaded) return
   loaded = true
+  lastLook = Date.now()
+  watchPage()
   void loadUpdates()
   call<{ result: UpgradeResultInfo | null }>('system.updateResult')
     .then(({ result }) => {

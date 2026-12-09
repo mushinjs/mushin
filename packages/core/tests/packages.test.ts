@@ -95,6 +95,31 @@ describe('checkUpdates', () => {
   })
 })
 
+describe('checkUpdates across registries', () => {
+  it('asks the next registry when one cannot be reached, and the plugins there too', async () => {
+    const baseDir = await app({ '@mushinjs/cli': '^0.3.0', 'mushin-plugin-weather': '^1.0.0' }, { 'mushin-plugin-weather': { version: '1.0.0', mushin: { kind: 'app' } } })
+    const asked: string[] = []
+    const fetcher: Fetch = async (url) => {
+      asked.push(url)
+      if (url.startsWith('https://mirror.test/')) throw new Error('timeout')
+      if (url.endsWith('mushin-plugin-weather')) return { ok: true, status: 200, json: async () => ({ 'dist-tags': { latest: '1.0.0' } }) }
+      return { ok: true, status: 200, json: async () => ({ 'dist-tags': { latest: '0.4.0' } }) }
+    }
+    const report = await checkUpdates({ baseDir, version: '0.3.0', fetch: fetcher, registries: ['https://mirror.test/', REGISTRY] })
+    expect(report).toMatchObject({ registry: REGISTRY, mushin: { available: '0.4.0' } })
+    expect(report.error).toBeUndefined()
+    expect(asked).toEqual(['https://mirror.test/@mushinjs%2Fcli', `${REGISTRY}@mushinjs%2Fcli`, `${REGISTRY}mushin-plugin-weather`])
+  })
+
+  it('names every registry that failed, and does not ask again for each plugin', async () => {
+    const baseDir = await app({ '@mushinjs/cli': '^0.3.0', 'mushin-plugin-weather': '^1.0.0' }, { 'mushin-plugin-weather': { version: '1.0.0', mushin: { kind: 'app' } } })
+    let calls = 0
+    const report = await checkUpdates({ baseDir, version: '0.3.0', fetch: async () => { calls++; throw new Error('offline') }, registries: ['https://mirror.test/', REGISTRY] })
+    expect(report.error).toBe('mirror.test: offline; registry.test: offline')
+    expect(calls).toBe(2)
+  })
+})
+
 describe('versions and commands', () => {
   it('compares versions, previews before releases', () => {
     expect(isNewer('0.4.0', '0.3.0')).toBe(true)
