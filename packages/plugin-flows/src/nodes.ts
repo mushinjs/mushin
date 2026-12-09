@@ -1,8 +1,8 @@
-import { type ChannelInfo, field, seg, type Segment, segmentsToText, z } from '@mushinjs/core'
-import { type CommandArg, commandMatches, parseArgs, roleAtLeast, splitCommand, usageReply } from '@mushinjs/plugin-bots'
+import { type ChannelInfo, field, seg, type Segment, segmentsToText, toJsonSchema, z } from '@mushinjs/core'
+import { type CommandArg, commandMatches, mediaBytes, parseArgs, roleAtLeast, splitCommand, usageReply } from '@mushinjs/plugin-bots'
 import { FlowError, TriggerReply } from './engine'
 import { BUILTIN_GUIDES } from './guides'
-import type { FlowSession, LlmLike, NodeContext, NodeType, PersonaLike, VariableScope } from './types'
+import type { ChatText, ChatTool, FlowSession, LlmLike, NodeContext, NodeType, PersonaLike, VariableScope } from './types'
 
 const scopeField = z.enum(['chat', 'user', 'flow', 'run']).default('chat').meta(field(
   'Scope',
@@ -637,9 +637,79 @@ export function chatPrompt(options: { system?: string; history?: number; source?
 export interface PromptLine {
   role: 'system' | 'user' | 'assistant'
   content: string
-  /** Index of the block in the node's prompt, or `default` for the short default system prompt. */
-  from: number | 'default'
-  kind: PromptBlock['kind'] | 'default'
+  /**
+   * Index of the block in the node's prompt, `default` for the short default system prompt, or
+   * `plugin` for what plugins added (see `flows.useChatContext()`).
+   */
+  from: number | 'default' | 'plugin'
+  kind: PromptBlock['kind'] | 'default' | 'plugin'
+  /** How many images of the incoming message go with this line. */
+  images?: number
+}
+
+/** Most images of one message shown to the model. */
+const MAX_IMAGES = 4
+/** Images larger than this are sent by address instead of inline. */
+const MAX_INLINE_BYTES = 8 * 1024 * 1024
+/** Most rounds of tool calls in one answer; the last round gets no tools, so the model must answer. */
+const MAX_TOOL_ROUNDS = 4
+
+async function chatText(text: ChatText | undefined, session: FlowSession) {
+  const value = typeof text === 'function' ? await text(session) : text
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+/** What plugins add to this request: system rules, reference material and tools. */
+async function pluginContext(context: NodeContext<any>) {
+  const system: { name: string; text: string }[] = []
+  const knowledge: { name: string; text: string }[] = []
+  const tools = new Map<string, ChatTool>()
+  for (const { plugin, context: added } of context.chatContexts?.() ?? []) {
+    const name = added.name || plugin
+    try {
+      const rules = await chatText(added.system, context.session)
+      if (rules) system.push({ name, text: rules })
+      const passages = await chatText(added.knowledge, context.session)
+      if (passages) knowledge.push({ name, text: passages })
+    } catch (error) {
+      context.logger.warn('the chat context of %s failed: %s', name, error)
+    }
+    for (const tool of added.tools ?? []) {
+      if (tools.has(tool.name)) context.logger.warn('%s adds the tool "%s" again; the first one is kept', name, tool.name)
+      else tools.set(tool.name, tool)
+    }
+  }
+  return { system, knowledge, tools: [...tools.values()] }
+}
+
+/** The image segments of the incoming message that go to the model. */
+function imageSegments(session: FlowSession) {
+  return (session.segments ?? []).filter((segment) => segment.type === 'image').slice(0, MAX_IMAGES)
+}
+
+const isImageUrl = (value: unknown): value is string => typeof value === 'string' && /^(https?:\/\/|data:image\/)/i.test(value)
+
+/**
+ * An image as the model gets it: a `data:` URL when the bytes can be fetched (addresses from chat
+ * platforms often expire or need the platform's cookies), else its http(s) address.
+ */
+async function imageUrl(context: NodeContext<any>, segment: Segment): Promise<string | undefined> {
+  const { bot, session } = context
+  try {
+    const resolved = await bot?.media?.(segment, { channel: session.channel, inline: true })
+    if (isImageUrl(resolved?.url)) return resolved.url
+  } catch {}
+  try {
+    const media = await mediaBytes(segment, 15_000)
+    if (media.bytes.length <= MAX_INLINE_BYTES) {
+      const mime = media.mime.startsWith('image/') ? media.mime : 'image/png'
+      return `data:${mime};base64,${media.bytes.toString('base64')}`
+    }
+  } catch (error) {
+    context.logger.debug('cannot fetch an image of the message: %s', error)
+  }
+  const address = segment.data.url ?? segment.data.file
+  return isImageUrl(address) ? address : undefined
 }
 
 /**
@@ -651,7 +721,9 @@ export async function buildChatRequest(context: NodeContext<any>) {
   const blocks = (config.prompt ?? chatPrompt()) as PromptBlock[]
   const wantsPersona = blocks.some((block) => block.kind === 'persona')
   const persona = wantsPersona ? await context.persona() : undefined
-  const system: { text: string; from: number; kind: PromptLine['kind'] }[] = []
+  const plugins = config.plugins === false ? { system: [], knowledge: [], tools: [] } : await pluginContext(context)
+  let images: Segment[] = []
+  const system: { text: string; from: PromptLine['from']; kind: PromptLine['kind'] }[] = []
   const rest: PromptLine[] = []
   const history = blocks.find((block): block is Extract<PromptBlock, { kind: 'history' }> => block.kind === 'history')
   // In groups with history, each message says who wrote it.
@@ -678,17 +750,20 @@ export async function buildChatRequest(context: NodeContext<any>) {
       const fromSession = !inputs.prompt && !block.text
       asked = { role: 'user', content: prefixed && fromSession ? `${session.user.name ?? session.user.id}: ${text}` : text }
       // Passages go with this message only; history keeps the message as it was asked.
-      const knowledge = String(inputs.knowledge ?? '').trim()
-      rest.push({ role: 'user', content: knowledge ? withReference(knowledge, asked.content) : asked.content, from: index, kind: 'message' })
+      const knowledge = [String(inputs.knowledge ?? '').trim(), ...plugins.knowledge.map((part) => `[${part.name}]\n${part.text}`)].filter(Boolean).join('\n\n')
+      // The images of the incoming message go with it, unless the node answers something else.
+      images = config.images === false || inputs.prompt ? [] : imageSegments(session)
+      rest.push({ role: 'user', content: knowledge ? withReference(knowledge, asked.content) : asked.content, from: index, kind: 'message', ...(images.length ? { images: images.length } : {}) })
     }
   }
+  for (const part of plugins.system) system.push({ text: part.text, from: 'plugin', kind: 'plugin' })
   const lines: PromptLine[] = [
     system.length
       ? { role: 'system', content: system.map((part) => part.text).join('\n\n'), from: system[0].from, kind: system[0].kind }
       : { role: 'system', content: DEFAULT_CHAT_PROMPT, from: 'default', kind: 'default' },
     ...rest,
   ]
-  return { lines, persona, asked, history }
+  return { lines, persona, asked, history, images, tools: plugins.tools }
 }
 
 const chatNode: NodeType = {
@@ -697,8 +772,8 @@ const chatNode: NodeType = {
   category: 'ai',
   title: { en: 'Ask the LLM', 'zh-CN': '询问大模型' },
   description: {
-    en: 'Sends a prompt built from blocks (the persona, system rules, examples, the chat\'s history and the message) to an LLM and outputs its reply. Reference passages (from a knowledge search) go with the message. Continues on "error" when the model fails or times out.',
-    'zh-CN': '把由若干块（人格、系统规则、示例对话、会话历史、当前消息）组成的提示词发给大模型并输出回复。接上参考资料（来自知识库检索）时随消息一起发送。模型出错或超时时走 error。',
+    en: 'Sends a prompt built from blocks (the persona, system rules, examples, the chat\'s history and the message) to an LLM and outputs its reply. Reference passages (from a knowledge search) go with the message, and so do its images. Plugins on the bot can add rules, passages and tools. Continues on "error" when the model fails or times out.',
+    'zh-CN': '把由若干块（人格、系统规则、示例对话、会话历史、当前消息）组成的提示词发给大模型并输出回复。接上参考资料（来自知识库检索）时随消息一起发送，消息里的图片也一起发送。机器人上的插件可以补充规则、参考资料和工具。模型出错或超时时走 error。',
   },
   config: z.object({
     prompt: z.array(promptBlockSchema).default(chatPrompt()).meta(field(
@@ -716,6 +791,12 @@ const chatNode: NodeType = {
       'zh-CN': { title: '消息长度上限', description: '超过此字数的消息会被截断；0 表示不限制' },
     })),
     timeout: z.number().min(5).max(55).default(45).meta(field('Timeout (seconds)', 'A whole run may work for 60 seconds at most', { 'zh-CN': { title: '超时（秒）', description: '一次运行最多工作 60 秒' } })),
+    images: z.boolean().default(true).meta(field('Show images', 'Send the images of the incoming message to the model. Models that cannot read images get the text only', {
+      'zh-CN': { title: '看图', description: '把收到的消息里的图片一起发给模型；模型看不了图时只发文字' },
+    })),
+    plugins: z.boolean().default(true).meta(field('Plugin context', 'Add the rules, reference material and tools that plugins on the bot provide', {
+      'zh-CN': { title: '插件上下文', description: '加入机器人上的插件提供的规则、参考资料和工具' },
+    })),
   }),
   inputs: [
     { name: 'prompt', type: 'text', title: { en: 'Prompt', 'zh-CN': '提示词' } },
@@ -739,18 +820,44 @@ const chatNode: NodeType = {
   async run(context) {
     const { config, provider, run, signal, logger } = context
     const llm = requireLlm(context)
-    const { lines, persona, asked, history } = await buildChatRequest(context)
-    const sent = lines.map(({ role, content, from, kind }) => ({ role, content, from, kind }))
+    const { lines, persona, asked, history, images, tools } = await buildChatRequest(context)
+    const sent = lines.map(({ role, content, from, kind, images }) => ({ role, content, from, kind, ...(images ? { images } : {}) }))
+    const timeout = AbortSignal.any([signal, AbortSignal.timeout(Number(config.timeout ?? 45) * 1000)])
+    const urls = images.length ? (await Promise.all(images.map((segment) => imageUrl(context, segment)))).filter((url): url is string => !!url) : []
+    if (images.length && !urls.length) logger.warn('%s: cannot read the images of the message; sending the text only', context.node.label)
+    const messages: any[] = lines.map(({ role, content, kind }) => kind === 'message' && urls.length
+      ? { role, content: [{ type: 'text', text: content }, ...urls.map((url) => ({ type: 'image', url }))] }
+      : { role, content })
+    const definitions = tools.map((tool) => ({ name: tool.name, description: tool.description, parameters: toJsonSchema(tool.parameters) }))
+    const ask = (offerTools: boolean) => llm.chat({
+      provider: config.provider || persona?.provider || provider,
+      model: config.model || persona?.model,
+      maxTokens: config.maxTokens,
+      ...(persona?.temperature !== undefined ? { temperature: persona.temperature } : {}),
+      signal: timeout,
+      messages,
+      ...(offerTools && definitions.length ? { tools: definitions } : {}),
+    })
     try {
-      const result = await llm.chat({
-        provider: config.provider || persona?.provider || provider,
-        model: config.model || persona?.model,
-        maxTokens: config.maxTokens,
-        ...(persona?.temperature !== undefined ? { temperature: persona.temperature } : {}),
-        signal: AbortSignal.any([signal, AbortSignal.timeout(Number(config.timeout ?? 45) * 1000)]),
-        messages: lines.map(({ role, content }) => ({ role, content })),
-      })
-      const tokens = result.source.tokens ?? 0
+      let result
+      try {
+        result = await ask(true)
+      } catch (error) {
+        if (!urls.length || timeout.aborted) throw error
+        // Most likely a model that cannot read images: ask again with the text and a note instead.
+        logger.warn('%s failed with images (%s); asking again without them', context.node.label, (error as Error)?.message ?? error)
+        const index = messages.findIndex((message) => Array.isArray(message.content))
+        const text = messages[index].content[0].text
+        messages[index] = { role: 'user', content: `${text}\n\n(The user also sent ${urls.length === 1 ? 'an image' : `${urls.length} images`}, but this model cannot see images. If the question depends on ${urls.length === 1 ? 'it' : 'them'}, say so briefly.)` }
+        result = await ask(true)
+      }
+      let tokens = result.source.tokens ?? 0
+      for (let round = 1; result.toolCalls?.length && round <= MAX_TOOL_ROUNDS; round++) {
+        messages.push({ role: 'assistant', content: result.text, toolCalls: result.toolCalls, ...(result.raw ? { raw: result.raw } : {}) })
+        for (const call of result.toolCalls) messages.push(await callTool(context, tools, call))
+        result = await ask(round < MAX_TOOL_ROUNDS)
+        tokens += result.source.tokens ?? 0
+      }
       run.llm = { provider: result.source.provider, model: result.source.model, ...(persona ? { persona: persona.name } : {}) }
       for (const listener of run.onTokens ?? []) listener(tokens)
       if (history?.rounds && history.source !== 'chat' && asked) {
@@ -766,6 +873,29 @@ const chatNode: NodeType = {
       return { exec: 'error', outputs: { reply: '', tokens: 0, model: '', error: message, sent } }
     }
   },
+}
+
+/** Runs one tool call of the model; the result, or what went wrong, goes back to it. */
+async function callTool(context: NodeContext<any>, tools: ChatTool[], call: { id: string; name: string; arguments: string }) {
+  const reply = (content: string, isError = false) => ({ role: 'tool', toolCallId: call.id, content, ...(isError ? { isError } : {}) })
+  const tool = tools.find((item) => item.name === call.name)
+  if (!tool) return reply(`There is no tool named "${call.name}"`, true)
+  let args: unknown
+  try {
+    args = call.arguments ? JSON.parse(call.arguments) : {}
+  } catch {
+    return reply('The arguments are not valid JSON', true)
+  }
+  const parsed = tool.parameters.safeParse(args)
+  if (!parsed.success) return reply(`The arguments are not valid: ${z.prettifyError(parsed.error)}`, true)
+  try {
+    const result = await tool.run(parsed.data, { session: context.session, bot: context.bot, signal: context.signal })
+    context.logger.info('%s called the tool %s', context.node.label, tool.name)
+    return reply(typeof result === 'string' ? result : JSON.stringify(result ?? null))
+  } catch (error) {
+    context.logger.warn('the tool %s failed: %s', tool.name, error)
+    return reply(String((error as Error)?.message ?? error), true)
+  }
 }
 
 /**

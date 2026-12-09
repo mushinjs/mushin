@@ -218,6 +218,11 @@ export interface FlowBot {
   send(channel: ChannelInfo, content: string | SourcedContentLike): Promise<SentLike | undefined | void>
   /** Recent messages of a chat from the bot's message log, oldest first: what people said and what the bot sent. */
   history?(channel: ChannelInfo, limit: number): Promise<ChatLine[]>
+  /**
+   * An address for an image (or other media) segment of a message, from the adapter: `inline`
+   * asks for a `data:` URL with the bytes. Missing when the adapter cannot fetch media.
+   */
+  media?(segment: Segment, options: { channel?: ChannelInfo; inline?: boolean }): Promise<{ url: string } | undefined>
 }
 
 /** One message of a chat, for LLM context. */
@@ -252,7 +257,14 @@ export interface TriggerContext<C> {
 }
 
 export interface LlmLike {
-  chat(options: any): Promise<{ text: string; source: { provider: string; model: string; tokens?: number } }>
+  chat(options: any): Promise<{
+    text: string
+    source: { provider: string; model: string; tokens?: number }
+    /** Tool calls the model asked for, when the request offered tools. */
+    toolCalls?: { id: string; name: string; arguments: string }[]
+    /** The provider's own form of the turn, sent back as is with the tool results. */
+    raw?: unknown
+  }>
 }
 
 /** Today's count and tokens for one key, such as a daily quota node in one chat. */
@@ -297,6 +309,8 @@ export interface NodeContext<C> extends TriggerContext<C> {
   waitForMessage(options: WaitOptions): Promise<FlowSession | undefined>
   /** The run's persona: the one a persona node chose, else the bot's rules for this chat; nothing without one. */
   persona(): Promise<PersonaLike | undefined>
+  /** What plugins add to LLM requests on this bot; see `flows.useChatContext()`. */
+  chatContexts(): ChatContextEntry[]
   /** Daily counters that survive restarts (a scratch copy in test runs). */
   usage: UsageStore
   test: boolean
@@ -334,6 +348,60 @@ export interface PersonaLike {
 /** Finds the persona a message gets on a bot. The personas plugin provides it with `flows.usePersonas()`. */
 export interface PersonaResolver {
   forRun(botId: string | undefined, session: FlowSession): Promise<PersonaLike | undefined> | PersonaLike | undefined
+}
+
+type MaybePromise<T> = T | Promise<T>
+
+/** Text a plugin adds for one message: fixed, or worked out from the message; nothing adds none. */
+export type ChatText = string | ((session: FlowSession) => MaybePromise<string | undefined | void>)
+
+/** A tool the model may call while an "Ask the LLM" node answers. */
+export interface ChatTool<A = any> {
+  /** Letters, digits, `_` and `-`; unique among the tools one request gets. */
+  name: string
+  /** What the tool does and when to call it, for the model. */
+  description: string
+  /** The arguments, as a zod object. */
+  parameters: z.ZodType<A>
+  /** Runs the call; the result goes back to the model as text (objects as JSON). Throw to report a failure to the model. */
+  run(args: A, context: ChatToolContext): MaybePromise<unknown>
+}
+
+export interface ChatToolContext {
+  session: FlowSession
+  bot?: FlowBot
+  signal: AbortSignal
+}
+
+/**
+ * What a plugin adds to the requests of "Ask the LLM" nodes (the LLM chat flow among them), so a
+ * domain plugin can teach the model its rules without calling the model itself. See
+ * `flows.useChatContext()`.
+ */
+export interface ChatContext {
+  /** Shown in run logs and the prompt preview; the plugin's name when left out. */
+  name?: string
+  /** Rules added to the system prompt, after the node's own persona and system blocks. */
+  system?: ChatText
+  /** Reference material sent with the message, the way knowledge base passages are. */
+  knowledge?: ChatText
+  /** Tools the model may call. */
+  tools?: ChatTool[]
+}
+
+export interface ChatContextOptions {
+  /**
+   * Bot ids the context applies to. A bot plugin's context applies to its own bot only, and other
+   * plugins' to every bot, unless this is given.
+   */
+  bots?: string[]
+}
+
+/** A registered chat context, as nodes get it: who added it and where it applies. */
+export interface ChatContextEntry {
+  plugin: string
+  context: ChatContext
+  bots?: string[]
 }
 
 export interface FlowNode {

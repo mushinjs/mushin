@@ -20,8 +20,9 @@ type Block =
 interface Line {
   role: 'system' | 'user' | 'assistant'
   content: string
-  from: number | 'default'
-  kind: Block['kind'] | 'default'
+  from: number | 'default' | 'plugin'
+  kind: Block['kind'] | 'default' | 'plugin'
+  images?: number
 }
 
 const props = defineProps<{ nodeId: string; config: Record<string, any> }>()
@@ -193,6 +194,7 @@ const highlighted = ref<number>()
           <div class="line-head">
             <span class="role">{{ t(`promptEditor.roles.${line.role}`) }}</span>
             <span class="muted small">{{ line.kind === 'default' ? t('promptEditor.defaultSystem') : t(`promptEditor.kinds.${line.kind}`) }}</span>
+            <span v-if="line.images" class="muted small">{{ t('promptEditor.images', { n: line.images }) }}</span>
             <span class="muted small count">~{{ tokens(line.content) }}</span>
           </div>
           <pre class="content">{{ line.content }}</pre>

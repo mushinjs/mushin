@@ -74,6 +74,7 @@ export default {
       example: 'Example',
       history: 'History',
       message: 'Message',
+      plugin: 'Plugin context',
     },
     about: {
       persona: 'The run\'s persona: its prompt and example exchanges',
@@ -98,6 +99,7 @@ export default {
     savedOthers: 'Earlier nodes are previewed as saved.',
     notReached: 'The message does not reach this node, so this is what it would send if it did.',
     defaultSystem: 'Default system prompt',
+    images: '+ {n} image(s)',
     roles: {
       system: 'System',
       user: 'User',

@@ -2,7 +2,7 @@ import { type Logger, randomId, seg } from '@mushinjs/core'
 import { type CompiledFlow, type CompiledNode, interceptOf, triggerPriority } from './graph'
 import type { ResourceLocks } from './locks'
 import { interpolate, interpolateConfig, readPath, REF_PATTERN, refsIn, refSource, SCOPES, splitName, sysValues, toText } from './refs'
-import type { DailyCounter, FlowBot, FlowEvent, FlowSession, LlmLike, NodeResult, PersonaLike, PortType, RunState, RunStep, RunTrace, TriggerSource, UsageStore, Variables, VariableScope, WaitOptions } from './types'
+import type { ChatContextEntry, DailyCounter, FlowBot, FlowEvent, FlowSession, LlmLike, NodeResult, PersonaLike, PortType, RunState, RunStep, RunTrace, TriggerSource, UsageStore, Variables, VariableScope, WaitOptions } from './types'
 
 export const MAX_STEPS = 200
 /** How long a run may work; time spent waiting for a reply does not count. */
@@ -82,6 +82,8 @@ export interface RunEnvironment {
   matched?: TriggerMatch
   /** The persona the bot's rules give this message, looked up when a node first asks. */
   persona?(): Promise<PersonaLike | undefined> | PersonaLike | undefined
+  /** What plugins add to LLM requests on this bot; see `flows.useChatContext()`. */
+  chatContexts?(): ChatContextEntry[]
   /** Daily counters that survive restarts; a scratch store when not given (tests and previews). */
   usage?: UsageStore
 }
@@ -414,6 +416,7 @@ export async function runFlow(flow: CompiledFlow, env: RunEnvironment): Promise<
       event: env.event,
       waitForMessage,
       persona,
+      chatContexts: () => env.chatContexts?.() ?? [],
       usage,
       test: !!env.test,
     }

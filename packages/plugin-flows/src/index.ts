@@ -13,7 +13,7 @@ import { ResourceLocks } from './locks'
 import { english, titleOf, unknownTypeMessage } from './suggest'
 import { KEEP_DAYS, type RunInfo, type RunStatus, RunStore, stopRunsNode } from './runs'
 import { VariableStore } from './variables'
-import type { ChatLine, DailyCounter, FlowBot, FlowDocument, FlowFilter, FlowEdge, FlowEvent, FlowGroup, FlowIssue, FlowNode, FlowSource, Intercept, FlowSession, LlmLike, NodeType, PersonaResolver, RunStep, RunTrace, Variables, VariableScope, WaitOptions } from './types'
+import type { ChatContext, ChatContextEntry, ChatContextOptions, ChatLine, DailyCounter, FlowBot, FlowDocument, FlowFilter, FlowEdge, FlowEvent, FlowGroup, FlowIssue, FlowNode, FlowSource, Intercept, FlowSession, LlmLike, NodeType, PersonaResolver, RunStep, RunTrace, Variables, VariableScope, WaitOptions } from './types'
 
 export * from './engine'
 export * from './graph'
@@ -308,6 +308,7 @@ export class FlowService extends Service {
   private fired = new Map<string, number>()
   private watched = new Map<string, number>()
   private personas?: PersonaResolver
+  private chatContextEntries = new Set<ChatContextEntry>()
   private flowFilters = new Set<FlowFilter>()
   /** Where test runs are recorded, when the database plugin runs. */
   private testRuns?: Context['database']
@@ -419,6 +420,34 @@ export class FlowService extends Service {
         if (this.personas === resolver) this.personas = undefined
       }
     }, 'flows.usePersonas()')
+  }
+
+  /**
+   * Adds rules, reference material and tools to the requests of "Ask the LLM" nodes (the LLM chat
+   * flow among them), so a plugin can give the model what it knows about its domain without
+   * calling the model itself. A bot plugin's context applies on its own bot; pass `bots` to choose.
+   * A node leaves plugin contexts out when its "Plugin context" setting is off. Removed when the
+   * caller unloads.
+   */
+  useChatContext(context: ChatContext, options: ChatContextOptions = {}) {
+    const ctx = this.ctx
+    const bot = ctx.get('bot') as { id: string } | undefined
+    const bots = options.bots ?? (bot ? [bot.id] : undefined)
+    for (const tool of context.tools ?? []) {
+      if (!/^[\w-]{1,64}$/.test(tool.name)) throw new MushinError('invalid_input', `Tool name "${tool.name}" may only have letters, digits, "_" and "-"`)
+    }
+    const entry: ChatContextEntry = { plugin: ctx.fiber.name, context, ...(bots ? { bots } : {}) }
+    return ctx.effect(() => {
+      this.chatContextEntries.add(entry)
+      return () => {
+        this.chatContextEntries.delete(entry)
+      }
+    }, 'flows.useChatContext()')
+  }
+
+  /** The chat contexts plugins added for a bot, in the order they were added. */
+  chatContexts(botId: string | undefined): ChatContextEntry[] {
+    return [...this.chatContextEntries].filter((entry) => !entry.bots || (!!botId && entry.bots.includes(botId)))
   }
 
   /**
@@ -893,6 +922,7 @@ export class FlowService extends Service {
       call: (action, params) => bot.call(action, params),
       send: (channel, content) => bot.send(channel, content),
       history: this.historyOf(bot.id),
+      media: (segment, options) => bot.media(segment, options),
     }
   }
 
@@ -958,6 +988,7 @@ export class FlowService extends Service {
       waitForMessage: (options, origin, signal) => this.waitFor(botId, origin, options, signal),
       onStep: this.onStep,
       persona: this.personaFor(botId, session),
+      chatContexts: () => this.chatContexts(botId),
       usage: this.usage,
     }
   }
@@ -1239,6 +1270,7 @@ export class FlowService extends Service {
           call: async () => null,
           send: async () => undefined,
           history: this.historyOf(input.sample.bot, sample.record.timestamp),
+          media: async (segment, options) => this.home.get('bots')?.bot(input.sample!.bot)?.media(segment, options),
         }
       : undefined
     const result = await runFlow(compiled, {
@@ -1253,6 +1285,7 @@ export class FlowService extends Service {
       ...(options.record === false ? {} : { onStep: this.onStep }),
       ...(input.breakpoints?.length ? { breakpoints: new Set(input.breakpoints), onPause: (pause: PauseInfo) => this.pause(doc.id, pause) } : {}),
       persona: this.personaFor(input.sample?.bot ?? doc.bots[0], session),
+      chatContexts: () => this.chatContexts(input.sample?.bot ?? doc.bots[0]),
       ...(input.event ? { event: { name: input.event.name, data } } : {}),
       ...(input.schedule ? { scheduled: { nodeId: input.schedule, now: new Date() } } : {}),
       waitForMessage: async (_options, origin) => {

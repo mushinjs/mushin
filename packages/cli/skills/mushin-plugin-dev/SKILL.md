@@ -90,6 +90,33 @@ For a daily job, check once a minute whether the configured time (in the configu
 
 **A flow node, when flows can use it.** When the plugin gives bots something to look up or do on a message (weather for a city, a price, a translation), also add it as a flow node so the user can wire it into flows beside the built-in nodes. Put `flows` in `inject` and call `ctx.flows.defineNode({ kind: 'action', type: '<camelName>.<verb>', category, title, description, config, inputs, outputs, execOut: ['next', 'error'], run })`, where `run` returns `{ exec: 'next', outputs: { … } }`. List the types in `package.json` under `mushin.nodes` (e.g. `["weather.*"]`) and require `@mushinjs/plugin-flows`. `@mushinjs/plugin-knowledge`'s `src/node.ts` is a full example. After a reload, `flows__nodeTypes` with `{ "types": ["<type>"] }` shows it.
 
+**Teach the LLM chat, do not call the model yourself.** When the plugin knows a domain (game rules, a shop's catalog) and bots should answer free questions about it, do not add your own LLM fallback. Put `flows` in `inject` and register what the model needs with `ctx.flows.useChatContext()`: rules for the system prompt, reference material that goes with the message, and tools the model may call. The **LLM chat** plugin (`@mushinjs/bot-plugin-llm-chat`) and every "Ask the LLM" node on the bot then use them, with the bot's provider, persona, limits and image reading. A bot plugin's context applies to its own bot only; an app plugin's to every bot unless it passes `{ bots: [...] }`. It is removed when the plugin stops. Tell the user to turn on LLM chat on the bot too, after your plugin's own commands.
+
+```ts
+import { type Context, z } from '@mushinjs/core'
+import type {} from '@mushinjs/plugin-flows'
+
+export const name = 'garden'
+export const inject = ['bot', 'flows']
+
+export function apply(ctx: Context) {
+  ctx.flows.useChatContext({
+    name: 'Garden rules',
+    // Text, or a function of the message; return nothing to add nothing for this message.
+    system: 'You help players of the garden game. Two flowers cross-breed only with one empty tile between them.',
+    knowledge: (session) => (/rose/i.test(session.text) ? 'Pink rose = red rose + white rose.' : undefined),
+    tools: [{
+      name: 'flower_parents',
+      description: 'The two flowers that breed the given one',
+      parameters: z.object({ flower: z.string() }),
+      run: ({ flower }) => lookUpParents(flower), // a string, or any value sent as JSON
+    }],
+  })
+}
+```
+
+Images in the message are sent to the model with it; a model that cannot read images gets the text and a note instead. A node's **Plugin context** and **Show images** settings turn either off. The prompt preview in the flow editor shows the rules and passages plugins add.
+
 **Keep it small.** One plugin, one job. Use `fetch` for HTTP. Add a package to the app only when it saves real work, and tell the user why.
 
 ## 4. Check it

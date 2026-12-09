@@ -159,6 +159,9 @@ export class Session {
  * The `bot` service. Each bot runs in its own isolated context, so `ctx.bot` in a bot plugin
  * always means that plugin's bot.
  */
+/** The key under which `Bot.replying` counts every reply, whoever sent it. */
+const ANY_PLUGIN = '\0any'
+
 export class Bot extends Service {
   status: BotStatus = 'offline'
   error?: string
@@ -174,7 +177,7 @@ export class Bot extends Service {
   private middlewares: MiddlewareEntry[] = []
   private eventHandlers = new Set<(event: BotEvent) => void>()
   private ownCommands = new Set<{ def: CommandDef; plugin: string; fiber: Fiber }>()
-  /** Replies sent while each message is handled, by plugin: the message's record id → plugin name → count. */
+  /** Replies sent while each message is handled, by plugin: the message's record id → plugin name → count; `ANY_PLUGIN` counts them all. */
   private replying = new Map<string, Map<string, number>>()
   private commandProviders = new Set<() => CommandEntry[]>()
   private roleResolver?: GroupRoleResolver
@@ -505,9 +508,14 @@ export class Bot extends Service {
     let stoppedAt: string | undefined
     const replies = new Map<string, number>()
     this.replying.set(record.id, replies)
+    /** Every plugin passed the message on: nothing kept it. */
+    let reachedEnd = false
     const run = async (index: number): Promise<void> => {
       const entry = chain[index]
-      if (!entry) return
+      if (!entry) {
+        reachedEnd = true
+        return
+      }
       let passed = false
       let failure: unknown
       // What the plugins after this one did is not this one's: their time and, for a plugin with several middlewares, their replies.
@@ -542,7 +550,16 @@ export class Bot extends Service {
     } finally {
       this.replying.delete(record.id)
     }
-    this.ctx.logger('bot').info('processed in %s%s', duration(Date.now() - started), stoppedAt ? `; ${stoppedAt} kept it from the plugins after it` : '')
+    const took = duration(Date.now() - started)
+    if (reachedEnd && !replies.get(ANY_PLUGIN)) {
+      // Nobody answered: say so, so "why did the bot not reply" has an answer in the log.
+      const passed = [...new Set(chain.map((item) => item.plugin))]
+      this.ctx.logger('bot').info('processed in %s; not handled: %s', took, passed.length
+        ? `${passed.join(', ')} passed it on and nothing replied`
+        : 'no plugin on this bot takes messages')
+    } else {
+      this.ctx.logger('bot').info('processed in %s%s', took, stoppedAt ? `; ${stoppedAt} kept it from the plugins after it` : '')
+    }
     return session
   }
 
@@ -655,6 +672,7 @@ export class Bot extends Service {
     const cause = usage.current()?.messageId
     this.hooks.sent?.(this, record, { bytes, ...(sandbox ? {} : { ms }), cause })
     const replies = cause ? this.replying.get(cause) : undefined
+    if (replies) replies.set(ANY_PLUGIN, (replies.get(ANY_PLUGIN) ?? 0) + 1)
     if (replies && options.plugin) replies.set(options.plugin, (replies.get(options.plugin) ?? 0) + 1)
     return record
   }

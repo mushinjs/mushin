@@ -75,6 +75,7 @@ const zhCN: typeof en = {
       example: '示例对话',
       history: '会话历史',
       message: '当前消息',
+      plugin: '插件上下文',
     },
     about: {
       persona: '本次运行的人格：它的提示词和示例对话',
@@ -99,6 +100,7 @@ const zhCN: typeof en = {
     savedOthers: '前面的节点按已保存的版本预览',
     notReached: '这条消息走不到这个节点；下面是走到时会发送的内容',
     defaultSystem: '默认系统提示',
+    images: '附 {n} 张图片',
     roles: {
       system: '系统',
       user: '用户',
