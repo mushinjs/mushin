@@ -1,6 +1,6 @@
 {
   "name": "@mushinjs/plugin-adapter-qq",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "QQ official bot adapter (WebSocket and webhook)",
   "type": "module",
   "license": "MIT",

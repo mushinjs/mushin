@@ -1,6 +1,6 @@
 {
   "name": "@mushinjs/plugin-browser",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Lets Fairy use a browser on this machine (Chrome, Edge or Chromium): open pages, read them, click and type, with the page shown in the Fairy workspace",
   "type": "module",
   "license": "MIT",

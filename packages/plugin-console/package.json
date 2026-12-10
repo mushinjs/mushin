@@ -1,6 +1,6 @@
 {
   "name": "@mushinjs/plugin-console",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "HTTP API, WebSocket, dashboard hosting and the MCP server",
   "type": "module",
   "license": "MIT",
