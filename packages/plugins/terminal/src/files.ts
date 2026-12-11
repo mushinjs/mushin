@@ -23,21 +23,26 @@ const inside = (root: string, path: string) => {
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
 }
 
+/** Resolves symlinks and Windows 8.3 short names by walking up to the nearest existing ancestor. */
+async function realpathDeep(target: string): Promise<string> {
+  try {
+    return await realpath(target)
+  } catch {
+    const parent = dirname(target)
+    if (parent === target) return target
+    return join(await realpathDeep(parent), target.slice(parent.length).replace(/^[\\/]+/, ''))
+  }
+}
+
 /** The real path of a target inside one of the roots, or an error naming why not. */
 export async function resolveInRoots(files: FileRoots, path: string, options: { write?: boolean } = {}) {
-  const base = files.roots[0]!
-  const wanted = resolve(base, path || '.')
+  const rawBase = files.roots[0]!
+  const wanted = resolve(rawBase, path || '.')
   if (isSecret(wanted)) throw new MushinError('forbidden', '.env files hold secrets and are never read or written by Fairy')
-  // Follow links that exist, so a link cannot lead out of a root; a new file is checked through its folder.
-  let real = wanted
-  try {
-    real = await realpath(wanted)
-  } catch {
-    try {
-      real = join(await realpath(dirname(wanted)), wanted.slice(dirname(wanted).length + 1))
-    } catch {}
-  }
-  const roots = await Promise.all(files.roots.map((root) => realpath(root).catch(() => resolve(root))))
+  // Follow links (and Windows 8.3 short paths) through the nearest existing ancestor.
+  const real = await realpathDeep(wanted)
+  const roots = await Promise.all(files.roots.map((root) => realpathDeep(resolve(root))))
+  const base = roots[0]!
   const root = roots.find((item) => inside(item, real))
   if (!root) throw new MushinError('forbidden', `${path} is outside the folders Fairy may use (${files.roots.join(', ')})`)
   if (options.write) {
@@ -46,11 +51,11 @@ export async function resolveInRoots(files: FileRoots, path: string, options: { 
       throw new MushinError('forbidden', 'Fairy does not write under data/, node_modules/ or .git/; use the actions that manage them instead')
     }
   }
-  return { path: real, root, display: relative(base, real).split(sep).join('/') || '.' }
+  return { path: real, root, base, display: relative(base, real).split(sep).join('/') || '.' }
 }
 
 export async function listFiles(files: FileRoots, path = '.', depth = 1) {
-  const { path: dir, display } = await resolveInRoots(files, path)
+  const { path: dir, base, display } = await resolveInRoots(files, path)
   const out: { path: string; type: 'file' | 'dir'; size?: number }[] = []
   let truncated = false
   const walk = async (current: string, level: number) => {
@@ -64,7 +69,7 @@ export async function listFiles(files: FileRoots, path = '.', depth = 1) {
         return
       }
       const full = join(current, entry.name)
-      const shown = relative(files.roots[0]!, full).split(sep).join('/')
+      const shown = relative(base, full).split(sep).join('/')
       if (isSecret(full)) continue
       if (entry.isDirectory()) {
         out.push({ path: `${shown}/`, type: 'dir' })
@@ -101,7 +106,7 @@ export async function readText(files: FileRoots, path: string, offset = 1, limit
 
 /** Lines that match, in text files under a folder; `query` is a regular expression unless `literal`. */
 export async function searchFiles(files: FileRoots, query: string, options: { path?: string; glob?: string; literal?: boolean; limit?: number } = {}) {
-  const { path: dir } = await resolveInRoots(files, options.path ?? '.')
+  const { path: dir, base } = await resolveInRoots(files, options.path ?? '.')
   let pattern: RegExp
   try {
     pattern = new RegExp(options.literal ? query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : query, 'i')
@@ -122,7 +127,7 @@ export async function searchFiles(files: FileRoots, query: string, options: { pa
         continue
       }
       if (!entry.isFile() || isSecret(full)) continue
-      const shown = relative(files.roots[0]!, full).split(sep).join('/')
+      const shown = relative(base, full).split(sep).join('/')
       if (glob && !glob.test(shown) && !glob.test(entry.name)) continue
       scanned++
       const info = await stat(full).catch(() => undefined)

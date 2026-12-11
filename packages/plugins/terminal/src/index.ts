@@ -541,7 +541,7 @@ function defineFairyTools(ctx: Context, config: Config) {
     handler: async ({ id }) => {
       find(id)
       processes.stop(id)
-      await processes.output(id, Number.MAX_SAFE_INTEGER, 3000)
+      await processes.waitForExit(id, 5000)
       return find(id)
     },
   })

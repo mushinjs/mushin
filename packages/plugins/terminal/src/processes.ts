@@ -147,6 +147,25 @@ export class Processes {
     return true
   }
 
+  /** Waits until the process finishes (ignoring intermediate output), or until `timeoutMs` elapses. */
+  async waitForExit(id: string, timeoutMs = 5000) {
+    const entry = this.entries.get(id)
+    if (!entry?.info.running) return
+    const deadline = Date.now() + timeoutMs
+    while (entry.info.running && Date.now() < deadline) {
+      const remaining = Math.max(1, deadline - Date.now())
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          clearTimeout(timer)
+          entry.waiters.delete(done)
+          resolve()
+        }
+        const timer = setTimeout(done, remaining)
+        entry.waiters.add(done)
+      })
+    }
+  }
+
   /** Forgets a finished process. */
   remove(id: string) {
     const entry = this.entries.get(id)

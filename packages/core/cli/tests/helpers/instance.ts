@@ -38,7 +38,13 @@ export async function startInstance(options: { baseDir?: string } = {}) {
   const { ctx } = instance
 
   // Plugins load asynchronously in dependency order; wait until every entry is active.
-  await waitFor(() => ctx.manager.entries.every((entry) => ctx.manager.status(entry.id).status === 'active'), 15_000)
+  await waitFor(() => {
+    const pending = ctx.manager.entries.filter((entry) => ctx.manager.status(entry.id).status !== 'active')
+    if (pending.length) {
+      throw new Error(`plugins not active: ${pending.map((entry) => `${entry.id}=${ctx.manager.status(entry.id).status}`).join(', ')}`)
+    }
+    return true
+  }, 30_000)
   const port = ctx.get('server')!.port
   const base = `http://127.0.0.1:${port}`
 
