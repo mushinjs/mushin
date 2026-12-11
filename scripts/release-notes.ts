@@ -1,10 +1,13 @@
-// The notes of a GitHub release: the changes of one version from every package's CHANGELOG.md, each change once
-// (all packages share a version, so one changeset shows up in several changelogs). The dashboard's update banner
-// shows the start of them.
+// The notes of a GitHub release: collects the changes from every published package's CHANGELOG.md,
+// each change once. Supports both `--from-log <publish.log> [fallbackVersion]` (for independent
+// package versions) and `<version>` (when collecting a single version across packages).
 //
-// Usage: tsx scripts/release-notes.ts <version>   (prints Markdown)
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+// Usage:
+//   tsx scripts/release-notes.ts --from-log publish.log [version]
+//   tsx scripts/release-notes.ts <version>
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { listWorkspacePackages, REPO_ROOT } from './workspace'
 
 const KINDS = ['Major Changes', 'Minor Changes', 'Patch Changes'] as const
 
@@ -41,15 +44,26 @@ export function versionSection(changelog: string, version: string) {
   return entries
 }
 
-export function releaseNotes(root: string, version: string) {
+/** Parses `New tag: <name>@<version>` lines emitted by changeset publish / publish.ts. */
+export function parsePublishedTags(log: string): Map<string, string> {
+  const map = new Map<string, string>()
+  for (const line of log.split(/\r?\n/)) {
+    const match = /New tag:\s+((?:@[^/\s]+\/)?[^@\s]+)@(\S+)/.exec(line)
+    if (match) map.set(match[1]!, match[2]!)
+  }
+  return map
+}
+
+export function releaseNotes(root: string, versionOrTags: string | Map<string, string>, fallbackVersion?: string) {
   const merged: Partial<Record<typeof KINDS[number], string[]>> = {}
-  const dirs = readdirSync(join(root, 'packages')).sort((a, b) => (a === 'cli' ? -1 : b === 'cli' ? 1 : a.localeCompare(b)))
-  for (const dir of dirs) {
-    const file = join(root, 'packages', dir, 'CHANGELOG.md')
+  const packages = listWorkspacePackages(root).sort((a, b) => (a.name === '@mushinjs/cli' ? -1 : b.name === '@mushinjs/cli' ? 1 : a.name.localeCompare(b.name)))
+  for (const pkg of packages) {
+    const targetVersion = typeof versionOrTags === 'string' ? versionOrTags : versionOrTags.get(pkg.name)
+    if (!targetVersion) continue
+    const file = join(pkg.dir, 'CHANGELOG.md')
     if (!existsSync(file)) continue
-    for (const [kind, items] of Object.entries(versionSection(readFileSync(file, 'utf8'), version))) {
+    for (const [kind, items] of Object.entries(versionSection(readFileSync(file, 'utf8'), targetVersion))) {
       const list = (merged[kind as typeof KINDS[number]] ??= [])
-      // A change that is minor for one package and a patch for another is listed once, under the bigger kind.
       for (const item of items) if (!KINDS.some((other) => merged[other]?.includes(item))) list.push(item)
     }
   }
@@ -57,14 +71,19 @@ export function releaseNotes(root: string, version: string) {
     merged[kind] = merged[kind]?.filter((item) => !KINDS.slice(0, index).some((bigger) => merged[bigger]?.includes(item)))
   }
   const parts = KINDS.filter((kind) => merged[kind]?.length).map((kind) => `### ${kind}\n\n${merged[kind]!.join('\n')}`)
-  return parts.length ? parts.join('\n\n') + '\n' : `Mushin.js ${version}\n`
+  const label = typeof versionOrTags === 'string' ? versionOrTags : fallbackVersion ?? versionOrTags.get('@mushinjs/cli') ?? ''
+  return parts.length ? parts.join('\n\n') + '\n' : `Mushin.js ${label}\n`
 }
 
 if (process.argv[1]?.endsWith('release-notes.ts')) {
-  const version = process.argv[2]
-  if (!version) {
-    console.error('Usage: tsx scripts/release-notes.ts <version>')
+  const args = process.argv.slice(2)
+  if (args[0] === '--from-log' && args[1]) {
+    const tags = parsePublishedTags(readFileSync(args[1], 'utf8'))
+    process.stdout.write(releaseNotes(REPO_ROOT, tags.size ? tags : (args[2] ?? ''), args[2]))
+  } else if (args[0]) {
+    process.stdout.write(releaseNotes(REPO_ROOT, args[0]))
+  } else {
+    console.error('Usage: tsx scripts/release-notes.ts [--from-log <publish.log>] <version>')
     process.exit(1)
   }
-  process.stdout.write(releaseNotes(process.cwd(), version))
 }

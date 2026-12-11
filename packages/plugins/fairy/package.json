@@ -1,0 +1,69 @@
+{
+  "name": "@mushinjs/plugin-fairy",
+  "version": "1.0.0",
+  "description": "Fairy, the assistant built into Mushin.js",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mushinjs/mushin.git",
+    "directory": "packages/plugins/fairy"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keywords": [
+    "mushin-plugin"
+  ],
+  "mushin": {
+    "kind": "app",
+    "category": "ai",
+    "displayName": {
+      "en": "Fairy",
+      "zh-CN": "Fairy"
+    },
+    "description": {
+      "en": "Operate Mushin.js through natural-language conversation",
+      "zh-CN": "通过自然语言对话操作 Mushin.js"
+    },
+    "provides": [
+      "fairy"
+    ],
+    "requires": {
+      "mushin": "^1.0.0",
+      "plugins": {
+        "@mushinjs/plugin-storage": "*",
+        "@mushinjs/plugin-providers": "*"
+      }
+    },
+    "optional": {
+      "plugins": {
+        "@mushinjs/plugin-bots": "*"
+      }
+    }
+  },
+  "peerDependencies": {
+    "@mushinjs/core": "^1.0.0",
+    "@mushinjs/plugin-storage": "^1.0.0",
+    "@mushinjs/plugin-providers": "^1.0.0"
+  },
+  "devDependencies": {
+    "@mushinjs/core": "workspace:*",
+    "@mushinjs/plugin-storage": "workspace:*",
+    "@mushinjs/plugin-providers": "workspace:*"
+  }
+}

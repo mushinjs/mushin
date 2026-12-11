@@ -1,0 +1,58 @@
+{
+  "name": "@mushinjs/plugin-provider-typesafe",
+  "version": "1.0.0",
+  "description": "TypeSafe Jev decision provider type",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mushinjs/mushin.git",
+    "directory": "packages/providers/typesafe"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keywords": [
+    "mushin-plugin"
+  ],
+  "mushin": {
+    "kind": "app",
+    "category": "provider",
+    "displayName": {
+      "en": "TypeSafe provider",
+      "zh-CN": "TypeSafe 提供商"
+    },
+    "description": {
+      "en": "TypeSafe Jev decision models: probabilities, choices, scores and image boxes through providers.decide",
+      "zh-CN": "TypeSafe Jev 决策模型：通过 providers.decide 得到判断概率、选项、评分与图像定位框"
+    },
+    "requires": {
+      "mushin": "^1.0.0",
+      "plugins": {
+        "@mushinjs/plugin-providers": "*"
+      }
+    }
+  },
+  "peerDependencies": {
+    "@mushinjs/core": "^1.0.0",
+    "@mushinjs/plugin-providers": "^1.0.0"
+  },
+  "devDependencies": {
+    "@mushinjs/core": "workspace:*",
+    "@mushinjs/plugin-providers": "workspace:*"
+  }
+}

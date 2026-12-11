@@ -1,0 +1,78 @@
+{
+  "name": "@mushinjs/plugin-adapter-onebot",
+  "version": "1.0.0",
+  "description": "OneBot v11 adapter",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mushinjs/mushin.git",
+    "directory": "packages/adapters/onebot"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keywords": [
+    "mushin-plugin"
+  ],
+  "mushin": {
+    "kind": "app",
+    "category": "adapter",
+    "displayName": {
+      "en": "OneBot v11 adapter",
+      "zh-CN": "OneBot v11 适配器"
+    },
+    "description": {
+      "en": "Connects bots to any OneBot v11 implementation, such as NapCat, Lagrange or LLOneBot",
+      "zh-CN": "将机器人连接到任意 OneBot v11 实现，如 NapCat、Lagrange、LLOneBot"
+    },
+    "requires": {
+      "mushin": "^1.0.0",
+      "plugins": {
+        "@mushinjs/plugin-bots": "*",
+        "@cordisjs/plugin-server": "*"
+      }
+    },
+    "optional": {
+      "plugins": {
+        "@mushinjs/plugin-flows": "*"
+      }
+    },
+    "nodes": [
+      "onebot.*"
+    ]
+  },
+  "dependencies": {
+    "@cordisjs/plugin-server": "catalog:",
+    "ws": "catalog:"
+  },
+  "peerDependencies": {
+    "@mushinjs/core": "^1.0.0",
+    "@mushinjs/plugin-bots": "^1.0.0",
+    "@mushinjs/plugin-flows": "^1.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@mushinjs/plugin-flows": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@mushinjs/core": "workspace:*",
+    "@mushinjs/plugin-bots": "workspace:*",
+    "@mushinjs/plugin-flows": "workspace:*"
+  }
+}

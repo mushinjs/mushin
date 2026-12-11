@@ -1,0 +1,61 @@
+{
+  "name": "@mushinjs/bot-plugin-echo",
+  "version": "1.0.0",
+  "description": "Echo bot plugin: the minimal example",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mushinjs/mushin.git",
+    "directory": "packages/extras/bot-echo"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keywords": [
+    "mushin-plugin"
+  ],
+  "mushin": {
+    "kind": "bot",
+    "platforms": [
+      "onebot"
+    ],
+    "category": "example",
+    "displayName": {
+      "en": "Echo",
+      "zh-CN": "复读"
+    },
+    "description": {
+      "en": "Replies to \"echo <text>\" with the text",
+      "zh-CN": "收到「echo 内容」时原样回复内容"
+    },
+    "requires": {
+      "mushin": "^1.0.0",
+      "plugins": {
+        "@mushinjs/plugin-bots": "*"
+      }
+    }
+  },
+  "peerDependencies": {
+    "@mushinjs/core": "^1.0.0",
+    "@mushinjs/plugin-bots": "^1.0.0"
+  },
+  "devDependencies": {
+    "@mushinjs/core": "workspace:*",
+    "@mushinjs/plugin-bots": "workspace:*"
+  }
+}

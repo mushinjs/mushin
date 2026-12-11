@@ -1,0 +1,61 @@
+{
+  "name": "@mushinjs/plugin-provider-anthropic",
+  "version": "1.0.0",
+  "description": "Anthropic provider type",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mushinjs/mushin.git",
+    "directory": "packages/providers/anthropic"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keywords": [
+    "mushin-plugin"
+  ],
+  "mushin": {
+    "kind": "app",
+    "category": "provider",
+    "displayName": {
+      "en": "Anthropic provider",
+      "zh-CN": "Anthropic 提供商"
+    },
+    "description": {
+      "en": "Claude models through the Anthropic Messages API, plus the Anthropic-compatible endpoints of DeepSeek, Kimi, Zhipu and MiniMax",
+      "zh-CN": "通过 Anthropic Messages API 使用 Claude 模型，也支持 DeepSeek、Kimi、智谱、MiniMax 的 Anthropic 兼容接口"
+    },
+    "requires": {
+      "mushin": "^1.0.0",
+      "plugins": {
+        "@mushinjs/plugin-providers": "*"
+      }
+    }
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "catalog:"
+  },
+  "peerDependencies": {
+    "@mushinjs/core": "^1.0.0",
+    "@mushinjs/plugin-providers": "^1.0.0"
+  },
+  "devDependencies": {
+    "@mushinjs/core": "workspace:*",
+    "@mushinjs/plugin-providers": "workspace:*"
+  }
+}

@@ -1,5 +1,5 @@
 import { defineConfig, presetIcons, presetWind3, transformerDirectives } from 'unocss'
-import { presetMushin } from './packages/ui/src/preset'
+import { presetMushin } from './packages/shared/ui/src/preset'
 
 /**
  * UnoCSS for the dashboard and @mushinjs/ui. It sits at the repository root so editor extensions

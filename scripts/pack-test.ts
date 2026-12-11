@@ -16,8 +16,9 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { listWorkspacePackages, REPO_ROOT } from './workspace'
 
-const root = fileURLToPath(new URL('..', import.meta.url))
+const root = REPO_ROOT
 const TOKEN = 'pack-test-token'
 const keep = process.argv.includes('--keep')
 
@@ -81,13 +82,14 @@ function findPackages(nodeModules: string, name: string): string[] {
 
 // --- 1. Pack and install ---------------------------------------------------------------------------------
 
-const packages = readdirSync(join(root, 'packages'))
-  .map((dir) => ({ dir: join(root, 'packages', dir), pkg: JSON.parse(readFileSync(join(root, 'packages', dir, 'package.json'), 'utf8')) }))
-  .filter(({ pkg }) => !pkg.private)
+const packages = listWorkspacePackages(root).filter((item) => !item.private)
 
 for (const { dir, pkg } of packages) {
-  const built = pkg.name === '@mushinjs/dashboard' ? 'dist/index.html' : pkg.publishConfig?.exports?.['.']?.import
+  const built = pkg.publishConfig?.exports?.['.']?.import
   if (built && !existsSync(join(dir, built))) fail(`${pkg.name} is not built (${built} is missing). Run "pnpm build" first.`)
+  if (pkg.name === '@mushinjs/plugin-console' && !existsSync(join(dir, 'dist/dashboard/index.html'))) {
+    fail(`${pkg.name} is missing embedded dashboard (dist/dashboard/index.html). Run "pnpm build" first.`)
+  }
 }
 
 const work = await mkdtemp(join(tmpdir(), 'mushin-pack-'))
@@ -107,14 +109,20 @@ try {
     files[pkg.name] = join(tarballs, file)
   }
 
-  step('Installing @mushinjs/cli from the tarballs with npm')
+  step('Installing @mushinjs/cli and minimal plugins from the tarballs with npm')
   await mkdir(app)
   const spec = (name: string) => `file:${files[name]!.replaceAll('\\', '/')}`
   await writeFile(join(app, 'package.json'), JSON.stringify({
     name: 'mushin-pack-test',
     private: true,
     type: 'module',
-    dependencies: { '@mushinjs/cli': spec('@mushinjs/cli') },
+    dependencies: {
+      '@mushinjs/cli': spec('@mushinjs/cli'),
+      '@mushinjs/core': spec('@mushinjs/core'),
+      '@mushinjs/plugin-storage': spec('@mushinjs/plugin-storage'),
+      '@mushinjs/plugin-console': spec('@mushinjs/plugin-console'),
+      '@mushinjs/plugin-market': spec('@mushinjs/plugin-market'),
+    },
     // Point every @mushinjs/* dependency at its tarball instead of the registry.
     overrides: Object.fromEntries(Object.keys(files).map((name) => [name, spec(name)])),
   }, null, 2))
@@ -282,10 +290,10 @@ export function apply(ctx: Context): void {
     step(`Creating an app with create-mushin and installing it with ${pm}`)
     const dir = join(work, `${pm}-app`)
     await run(process.execPath, [createBin, dir, '--no-install', '--pm', pm], work)
-    // The app asks for the version create-mushin was built with; point those packages at the tarballs.
+    // Point every local @mushinjs/* package at its packed tarball.
     const pkgFile = join(dir, 'package.json')
     const pkg = JSON.parse(await readFile(pkgFile, 'utf8'))
-    for (const name of Object.keys(pkg.dependencies)) pkg.dependencies[name] = spec(name)
+    for (const name of Object.keys(pkg.dependencies)) if (files[name]) pkg.dependencies[name] = spec(name)
     const overrides = Object.fromEntries(Object.keys(files).filter((name) => name !== 'create-mushin').map((name) => [name, spec(name)]))
     if (pm === 'npm') {
       pkg.overrides = overrides
@@ -318,7 +326,7 @@ export function apply(ctx: Context): void {
     const hello = answers.find((answer) => answer.id === 2)?.result?.content?.[0]?.text ?? ''
     if (!hello.includes('Hello, MCP!')) fail(`the MCP bridge answered ${JSON.stringify(answers)}`)
     console.log('  the AI tool reaches the plugin through .mcp.json and mushin mcp')
-    for (const path of ['mushin.config.json', 'data/mushin.db', 'data/layout.json', 'AGENTS.md', 'CLAUDE.md', '.gitignore', '.mcp.json', '.claude/skills/mushin-flows/SKILL.md']) {
+    for (const path of ['mushin.config.json', 'data/layout.json', 'AGENTS.md', 'CLAUDE.md', '.gitignore', '.mcp.json', '.claude/skills/mushin-flows/SKILL.md']) {
       if (!existsSync(join(dir, path))) fail(`the ${pm} app has no ${path} after starting`)
     }
     console.log(`  the app starts, the plugin answers, and the folder matches the layout`)

@@ -1,0 +1,43 @@
+{
+  "name": "@mushinjs/core",
+  "version": "1.0.0",
+  "description": "Core types, action registry and plugin manager for Mushin.js",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mushinjs/mushin.git",
+    "directory": "packages/core/core"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./system": "./src/system.ts",
+    "./log-fold": "./src/log-fold.ts",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      },
+      "./system": {
+        "types": "./dist/system.d.ts",
+        "import": "./dist/system.js"
+      },
+      "./log-fold": {
+        "types": "./dist/log-fold.d.ts",
+        "import": "./dist/log-fold.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "dependencies": {
+    "cordis": "catalog:",
+    "zod": "catalog:"
+  }
+}

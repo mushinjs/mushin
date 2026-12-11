@@ -1,0 +1,61 @@
+{
+  "name": "@mushinjs/plugin-provider-openai",
+  "version": "1.0.0",
+  "description": "OpenAI-compatible provider type",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mushinjs/mushin.git",
+    "directory": "packages/providers/openai"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keywords": [
+    "mushin-plugin"
+  ],
+  "mushin": {
+    "kind": "app",
+    "category": "provider",
+    "displayName": {
+      "en": "OpenAI-compatible provider",
+      "zh-CN": "OpenAI 兼容提供商"
+    },
+    "description": {
+      "en": "OpenAI, Azure OpenAI, DeepSeek, Moonshot, Qwen, SiliconFlow, OpenRouter, Zhipu GLM, Doubao, Qianfan, Hunyuan, MiniMax, StepFun, xAI, Groq, Mistral, Gemini, Together, Ollama, LM Studio, vLLM",
+      "zh-CN": "支持 OpenAI、Azure OpenAI、DeepSeek、Moonshot、通义千问、硅基流动、OpenRouter、智谱 GLM、豆包、千帆、混元、MiniMax、阶跃星辰、xAI、Groq、Mistral、Gemini、Together、Ollama、LM Studio、vLLM"
+    },
+    "requires": {
+      "mushin": "^1.0.0",
+      "plugins": {
+        "@mushinjs/plugin-providers": "*"
+      }
+    }
+  },
+  "dependencies": {
+    "openai": "catalog:"
+  },
+  "peerDependencies": {
+    "@mushinjs/core": "^1.0.0",
+    "@mushinjs/plugin-providers": "^1.0.0"
+  },
+  "devDependencies": {
+    "@mushinjs/core": "workspace:*",
+    "@mushinjs/plugin-providers": "workspace:*"
+  }
+}

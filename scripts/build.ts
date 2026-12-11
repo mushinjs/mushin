@@ -5,7 +5,7 @@
 // Declaration files come from the TypeScript compiler, which keeps memory between builds in one process,
 // so each package builds in a process of its own, a few at a time.
 import { spawn } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { cpSync, existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -14,7 +14,17 @@ import configs from '../tsdown.config'
 
 const [flag, ...args] = process.argv.slice(2)
 
-if (flag === '--one') {
+if (flag === '--embed-dashboard') {
+  const root = fileURLToPath(new URL('..', import.meta.url))
+  const src = join(root, 'packages', 'shared', 'dashboard', 'dist')
+  const dst = join(root, 'packages', 'plugins', 'console', 'dist', 'dashboard')
+  if (!existsSync(join(src, 'index.html'))) {
+    throw new Error(`Dashboard build not found at ${src}. Build @mushinjs/dashboard first.`)
+  }
+  rmSync(dst, { recursive: true, force: true })
+  cpSync(src, dst, { recursive: true })
+  console.log(`embedded dashboard -> packages/plugins/console/dist/dashboard`)
+} else if (flag === '--one') {
   const config = configs.find((item) => item.name === args[0])
   if (!config) throw new Error(`No build config for ${args[0]}`)
   await build({ ...config, config: false })

@@ -10,7 +10,7 @@
     "start": "mushin start --dir instance",
     "dev": "pnpm --filter @mushinjs/cli dev",
     "demo": "pnpm --filter @mushinjs/cli demo",
-    "build": "tsx scripts/build.ts && pnpm --filter @mushinjs/dashboard build",
+    "build": "tsx scripts/build.ts && pnpm --filter @mushinjs/dashboard build && tsx scripts/build.ts --embed-dashboard",
     "build:packages": "tsx scripts/build.ts",
     "test": "vitest run",
     "test:pack": "tsx scripts/pack-test.ts",

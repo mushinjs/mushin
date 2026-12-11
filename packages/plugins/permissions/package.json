@@ -1,0 +1,89 @@
+{
+  "name": "@mushinjs/plugin-permissions",
+  "version": "1.0.0",
+  "description": "Who is master, admin or user on each bot, and the permission check node for flows",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mushinjs/mushin.git",
+    "directory": "packages/plugins/permissions"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keywords": [
+    "mushin-plugin"
+  ],
+  "mushin": {
+    "kind": "app",
+    "category": "feature",
+    "displayName": {
+      "en": "Permissions",
+      "zh-CN": "权限"
+    },
+    "description": {
+      "en": "Keeps each bot's masters and admins in one place; commands, flows and plugins check them, and the permission check node branches on them",
+      "zh-CN": "在一处管理每个机器人的主人和管理员；指令、流程和插件都按它判断，权限检测节点按它分支"
+    },
+    "provides": [
+      "permissions"
+    ],
+    "requires": {
+      "mushin": "^1.0.0",
+      "plugins": {
+        "@mushinjs/plugin-bots": "*",
+        "@mushinjs/plugin-storage": "*"
+      }
+    },
+    "optional": {
+      "plugins": {
+        "@mushinjs/plugin-flows": "*",
+        "@mushinjs/plugin-database": "*"
+      }
+    },
+    "nodes": [
+      "logic.permission",
+      "perm.*"
+    ]
+  },
+  "dependencies": {
+    "minato": "catalog:"
+  },
+  "peerDependencies": {
+    "@mushinjs/core": "^1.0.0",
+    "@mushinjs/plugin-bots": "^1.0.0",
+    "@mushinjs/plugin-flows": "^1.0.0",
+    "@mushinjs/plugin-storage": "^1.0.0",
+    "@mushinjs/plugin-database": "^1.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@mushinjs/plugin-flows": {
+      "optional": true
+    },
+    "@mushinjs/plugin-database": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@mushinjs/core": "workspace:*",
+    "@mushinjs/plugin-bots": "workspace:*",
+    "@mushinjs/plugin-flows": "workspace:*",
+    "@mushinjs/plugin-storage": "workspace:*",
+    "@mushinjs/plugin-database": "workspace:*"
+  }
+}

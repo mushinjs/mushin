@@ -1,0 +1,78 @@
+{
+  "name": "@mushinjs/plugin-bots",
+  "version": "1.0.0",
+  "description": "Bot manager and per-bot runtimes",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mushinjs/mushin.git",
+    "directory": "packages/plugins/bots"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keywords": [
+    "mushin-plugin"
+  ],
+  "mushin": {
+    "kind": "app",
+    "essential": true,
+    "category": "adapter",
+    "displayName": {
+      "en": "Bots",
+      "zh-CN": "机器人"
+    },
+    "description": {
+      "en": "Creates bots and runs each in its own isolated context",
+      "zh-CN": "创建机器人，并为每个机器人运行独立的上下文"
+    },
+    "provides": [
+      "bots",
+      "bot"
+    ],
+    "requires": {
+      "mushin": "^1.0.0",
+      "plugins": {
+        "@mushinjs/plugin-storage": "*"
+      }
+    },
+    "optional": {
+      "plugins": {
+        "@mushinjs/plugin-database": "*"
+      }
+    }
+  },
+  "dependencies": {
+    "minato": "catalog:"
+  },
+  "peerDependencies": {
+    "@mushinjs/core": "^1.0.0",
+    "@mushinjs/plugin-database": "^1.0.0",
+    "@mushinjs/plugin-storage": "^1.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@mushinjs/plugin-database": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@mushinjs/core": "workspace:*",
+    "@mushinjs/plugin-database": "workspace:*",
+    "@mushinjs/plugin-storage": "workspace:*"
+  }
+}
