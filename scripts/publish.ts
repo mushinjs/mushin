@@ -100,17 +100,16 @@ if (pendingOthers.length) {
   }
 }
 
-// 4. If create-mushin is pending, wait for npm to list the other newly published packages first.
+// 4. If create-mushin is pending, wait for npm to list the other newly published packages first,
+//    then publish create-mushin via changeset publish (same OIDC/provenance path and git tagging).
 if (pendingCreate) {
   const absent: string[] = []
-  for (const pkg of pendingOthers) {
+  await Promise.all(pendingOthers.map(async (pkg) => {
     if (!(await waitForVersion(pkg.name, pkg.version))) absent.push(`${pkg.name}@${pkg.version}`)
-  }
+  }))
   if (absent.length) {
     console.error(['npm does not have these versions, so create-mushin was not published:', ...absent.map((id) => `  ${id}`)].join('\n'))
     process.exit(1)
   }
-  await run('pnpm', ['publish', '--tag', 'latest', '--access', 'public', '--no-git-checks'], pendingCreate.dir)
-  await run('git', ['tag', `${pendingCreate.name}@${pendingCreate.version}`])
-  console.log(`New tag: ${pendingCreate.name}@${pendingCreate.version}`)
+  await run('pnpm', ['changeset', 'publish'])
 }
