@@ -101,6 +101,44 @@ const feedback = computed(() => problem.value?.message || jsonError.value || (pr
 /** Text settings go to the surroundings' editor when there is one; secrets keep the password input. */
 const textEditor = computed(() => (!props.secret && (kind.value === 'string' || kind.value === 'text') ? hooks.textEditor : undefined))
 
+const ENV_REF = /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/
+const isStoredSecret = (value: unknown): value is string => typeof value === 'string' && (ENV_REF.test(value) || value.includes('…'))
+
+// Stored secrets arrive from the server as `${NAME}` references (or masked strings).
+// Keep the input blank with a "saved" placeholder so users can type a replacement directly.
+const lastEmitted = ref<unknown>(Symbol())
+const storedSecret = ref<string>()
+const secretCleared = ref(false)
+watch(() => props.modelValue, (next) => {
+  if (next === lastEmitted.value) return
+  secretCleared.value = false
+  storedSecret.value = props.secret && isStoredSecret(next) ? next : undefined
+}, { immediate: true })
+
+const showingStoredSecret = computed(() => props.secret && !!storedSecret.value && props.modelValue === storedSecret.value)
+const stringValue = computed(() => (showingStoredSecret.value ? '' : value.value))
+const stringPlaceholder = computed(() => {
+  if (showingStoredSecret.value) return t('common.secretSavedPlaceholder')
+  return schema.value.default !== undefined ? String(schema.value.default) : ''
+})
+
+function onStringInput(next: string) {
+  if (props.secret && !next && storedSecret.value && !secretCleared.value) {
+    lastEmitted.value = storedSecret.value
+    value.value = storedSecret.value
+    return
+  }
+  lastEmitted.value = next || undefined
+  value.value = next
+}
+
+function clearStoredSecret() {
+  secretCleared.value = true
+  storedSecret.value = undefined
+  lastEmitted.value = undefined
+  value.value = ''
+}
+
 // Lists of objects, such as the conditions of a database node: one small form per item.
 const items = computed<Record<string, any>[]>(() => (Array.isArray(props.modelValue) ? props.modelValue : []))
 function setItem(index: number, next: Record<string, any>) {
@@ -168,9 +206,12 @@ function onJson(text: string) {
     :feedback="feedback"
     :validation-status="problem?.severity ?? (jsonError ? 'error' : undefined)"
   >
-    <template v-if="changed" #label-extra>
-      <span class="changed-dot" :title="t('plugins.config.changed')" />
-      <button type="button" class="reset" @click="emit('reset')">{{ t('plugins.config.reset') }}</button>
+    <template v-if="changed || (showingStoredSecret && !required)" #label-extra>
+      <template v-if="changed">
+        <span class="changed-dot" :title="t('plugins.config.changed')" />
+        <button type="button" class="reset" @click="emit('reset')">{{ t('plugins.config.reset') }}</button>
+      </template>
+      <button v-else-if="showingStoredSecret && !required" type="button" class="reset" @click="clearStoredSecret">{{ t('common.clear') }}</button>
     </template>
     <component
       :is="textEditor"
@@ -211,13 +252,14 @@ function onJson(text: string) {
     />
     <Input
       v-else-if="kind === 'string'"
-      v-model:value="value"
+      :value="stringValue"
       :size="compact ? 'small' : 'medium'"
       :type="secret ? 'password' : 'text'"
       :show-password-on="secret ? 'click' : undefined"
-      :placeholder="schema.default !== undefined ? String(schema.default) : ''"
+      :placeholder="stringPlaceholder"
       :input-props="{ autocomplete: secret ? 'new-password' : 'off' }"
       clearable
+      @update:value="onStringInput"
     />
     <Input
       v-else-if="kind === 'text'"

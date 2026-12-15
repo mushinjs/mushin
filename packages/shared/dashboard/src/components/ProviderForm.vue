@@ -77,12 +77,6 @@ async function fetchModels() {
       return
     }
     fetched.value = models
-    // Models already entered are kept; the fetched ones are offered in the list to add.
-    if (draft.value.models.length) {
-      message.success(t('providers.modelsFetchedKept', { count: models.length }))
-      return
-    }
-    draft.value = { ...draft.value, models, defaultModel: draft.value.defaultModel || models[0] }
     message.success(t('providers.modelsFetched', { count: models.length }))
   } catch (error) {
     message.error((error as Error).message)

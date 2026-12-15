@@ -229,7 +229,7 @@ const statusType = { connected: 'success', connecting: 'info', error: 'error', s
             <TagsInput v-model:value="form.args" />
           </FormItem>
           <FormItem :label="t('fairyPage.mcp.env')" :feedback="t('fairyPage.mcp.secretHelp')">
-            <KeyValueInput v-model:value="form.env" key-placeholder="API_KEY" :value-placeholder="t('fairyPage.mcp.value')" />
+            <KeyValueInput v-model:value="form.env" key-placeholder="API_KEY" :value-placeholder="t('fairyPage.mcp.value')" secret :saved-placeholder="t('common.secretSavedPlaceholder')" />
           </FormItem>
           <FormItem :label="t('fairyPage.mcp.cwd')">
             <Input v-model:value="form.cwd" class="mono" />
@@ -240,7 +240,7 @@ const statusType = { connected: 'success', connecting: 'info', error: 'error', s
             <Input v-model:value="form.url" class="mono" placeholder="https://example.com/mcp" />
           </FormItem>
           <FormItem :label="t('fairyPage.mcp.headers')" :feedback="t('fairyPage.mcp.secretHelp')">
-            <KeyValueInput v-model:value="form.headers" key-placeholder="Authorization" :value-placeholder="t('fairyPage.mcp.value')" />
+            <KeyValueInput v-model:value="form.headers" key-placeholder="Authorization" :value-placeholder="t('fairyPage.mcp.value')" secret :saved-placeholder="t('common.secretSavedPlaceholder')" />
           </FormItem>
         </template>
         <p class="hint small">{{ t('fairyPage.mcp.newTools') }}</p>

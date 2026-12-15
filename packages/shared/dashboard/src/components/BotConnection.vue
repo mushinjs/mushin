@@ -26,10 +26,10 @@ const serverUrl = ref('')
 
 call<{ baseUrl: string }>('system.info').then((info) => (serverUrl.value = info.baseUrl)).catch(() => {})
 
-function reset() {
-  name.value = props.bot.name
-  config.value = clone(props.bot.adapter.config)
-  provider.value = props.bot.provider ?? null
+function reset(bot: Bot = props.bot) {
+  name.value = bot.name
+  config.value = clone(bot.adapter.config)
+  provider.value = bot.provider ?? null
   saved.value = snapshot()
 }
 
@@ -38,7 +38,7 @@ const snapshot = () => JSON.stringify({ name: name.value, config: config.value, 
 const saved = ref('')
 const dirty = computed(() => snapshot() !== saved.value)
 
-watch(() => props.bot.id, reset, { immediate: true })
+watch(() => props.bot.id, () => reset(), { immediate: true })
 
 const adapter = computed(() => data.adapters.find((item) => item.id === props.bot.adapter.type))
 const mode = computed(() => adapterMode(adapter.value, config.value))
@@ -57,13 +57,13 @@ const providerOptions = computed(() => toProviderOptions(data.providers, data.pr
 async function save() {
   saving.value = true
   try {
-    await call('bots.update', {
+    const updated = await call<Bot>('bots.update', {
       id: props.bot.id,
       name: name.value,
       adapter: { type: props.bot.adapter.type, config: config.value },
       provider: provider.value,
     })
-    saved.value = snapshot()
+    reset(updated)
     message.success(t('common.saved'))
     await data.refreshBots()
   } catch (error) {
@@ -108,7 +108,7 @@ async function save() {
     </div>
   </Card>
 
-  <SaveBar :show="dirty" :saving="saving" :text="t('bot.unsaved')" :discard-text="t('bot.discard')" :save-text="t('bot.saveAndRestart')" @discard="reset" @save="save" />
+  <SaveBar :show="dirty" :saving="saving" :text="t('bot.unsaved')" :discard-text="t('bot.discard')" :save-text="t('bot.saveAndRestart')" @discard="reset()" @save="save" />
 </template>
 
 <style scoped>
