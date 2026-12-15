@@ -386,7 +386,7 @@ export class LlmService extends Service {
       accessScope,
       isDefault: false,
       models: input.models ?? [],
-      defaultModel: input.defaultModel || chatModelsFirst(input.models ?? [])[0],
+      defaultModel: input.defaultModel || (type.preserveModelOrder ? input.models?.[0] : chatModelsFirst(input.models ?? [])[0]),
       createdAt: Date.now(),
     }
     // The first chat provider becomes the default; a decision-only one never takes it on its own.
@@ -788,16 +788,20 @@ export class LlmService extends Service {
 
   async models(input: { provider?: string; type?: string; config?: Record<string, any> }) {
     let client: ProviderClient
+    let type: ProviderType
     if (input.provider) {
-      client = this.client(this.get(input.provider))
+      const record = this.get(input.provider)
+      client = this.client(record)
+      type = this.requireType(record.type)
     } else if (input.type && input.config) {
-      const type = this.requireType(input.type)
+      type = this.requireType(input.type)
       client = type.create(this.liveConfig(type, input.config))
     } else {
       throw new MushinError('invalid_input', 'Pass a provider id, or a type with its config')
     }
     if (!client.listModels) throw new MushinError('unavailable', 'This provider type cannot list models')
-    return chatModelsFirst(await client.listModels(AbortSignal.timeout(15_000)))
+    const models = await client.listModels(AbortSignal.timeout(15_000))
+    return type.preserveModelOrder ? models : chatModelsFirst(models)
   }
 
   private *defineActions() {

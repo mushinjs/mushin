@@ -1,7 +1,11 @@
 <script setup lang="ts">
-import { Button, Dropdown, type DropdownOption, Modal, Tooltip, useConfirm, useToast } from '@mushinjs/ui'
+import { Button, Dropdown, type DropdownOption, Modal, Tag, Tooltip, useConfirm, useToast } from '@mushinjs/ui'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import IconAction from '../components/IconAction.vue'
+import ChatGptAuthPanel from '../components/ChatGptAuthPanel.vue'
+import ChatGptStatusTag from '../components/ChatGptStatusTag.vue'
+import { presetIcon } from '../presetIcons'
+import { canMakeDefault, providerInput, providerPolicy } from '../providerPolicy'
 import EmptyState from '../components/EmptyState.vue'
 import FeatureInstallPrompt from '../components/market/FeatureInstallPrompt.vue'
 import PageHeader from '../components/PageHeader.vue'
@@ -14,7 +18,7 @@ import ProfileForm, { type ProfileDraft } from '../components/ProfileForm.vue'
 import ProviderForm from '../components/ProviderForm.vue'
 import { profileModelLabel } from '../models'
 import { useDataStore } from '../stores/data'
-import type { ModelProfile, Provider, ProviderDraft, ProviderTest } from '../types'
+import type { ChatGptAccounts, ModelProfile, Provider, ProviderDraft, ProviderTest } from '../types'
 import { clone, localize } from '../utils'
 
 const { t, locale } = useI18n()
@@ -30,6 +34,13 @@ const testing = ref<string>()
 
 const providersState = computed(() => featureState('@mushinjs/plugin-providers'))
 const providersReady = computed(() => providersState.value === 'active')
+const hasChatGpt = computed(() => data.providerTypes.some((type) => type.id === 'chatgpt'))
+const accounts = ref<ChatGptAccounts>()
+
+function accountStatus(provider: Provider) {
+  const id = provider.config.accountId || accounts.value?.activeAccountId
+  return accounts.value?.accounts.find((account) => account.accountId === id)?.status
+}
 
 async function loadProviders() {
   await refreshPluginRegistry()
@@ -50,20 +61,25 @@ watch(() => [route.query.highlight, data.loadedProviders] as const, async ([targ
 
 function openCreate() {
   editing.value = null
-  draft.value = { name: '', type: data.providerTypes[0]?.id ?? 'openai', config: {}, models: [] }
+  const type = data.providerTypes[0]
+  draft.value = { name: '', type: type?.id ?? 'openai', config: {}, models: [], ...providerPolicy(type) }
   showEditor.value = true
 }
 
 function openEdit(provider: Provider) {
   editing.value = provider.id
-  draft.value = { name: provider.name, type: provider.type, config: clone(provider.config), models: [...provider.models], defaultModel: provider.defaultModel }
+  const { name, type, config, models, defaultModel } = provider
+  draft.value = {
+    name, type, config: clone(config), models: [...models], defaultModel,
+    ...clone(providerPolicy(data.providerTypes.find((item) => item.id === type), provider)),
+  }
   showEditor.value = true
 }
 
 async function save() {
   saving.value = true
   try {
-    const body = { ...draft.value, defaultModel: draft.value.defaultModel?.trim() ?? '' }
+    const body = providerInput(draft.value, data.providerTypes.find((item) => item.id === draft.value.type))
     if (editing.value) await call('providers.update', { id: editing.value, ...body })
     else await call('providers.create', body)
     showEditor.value = false
@@ -156,7 +172,10 @@ const typeName = (id: string) => localize(data.providerTypes.find((type) => type
 /** The row's menu: what is not on the row itself. */
 function menuOf(provider: Provider): DropdownOption[] {
   return [
-    { key: 'default', label: t('providers.makeDefault'), icon: 'i-lucide-star', disabled: provider.isDefault },
+    {
+      key: 'default', label: t('providers.makeDefault'), icon: 'i-lucide-star',
+      disabled: provider.isDefault || !canMakeDefault(provider),
+    },
     { key: 'edit', label: t('common.edit'), icon: 'i-lucide-pencil' },
     { key: 'divider', type: 'divider' },
     { key: 'delete', label: t('common.delete'), icon: 'i-lucide-trash-2', danger: true },
@@ -190,6 +209,8 @@ const initial = (provider: Provider) => [...provider.name.trim()][0]?.toUpperCas
     <FeatureInstallPrompt v-if="providersState === 'not-installed' || providersState === 'disabled'" package="@mushinjs/plugin-providers" icon="i-lucide-key-round" @ready="loadProviders" />
     <template v-else>
 
+    <ChatGptAuthPanel v-if="hasChatGpt" @accounts="accounts = $event" />
+
     <ul v-if="data.providers.length" class="rows">
       <li
         v-for="provider in data.providers"
@@ -201,10 +222,15 @@ const initial = (provider: Provider) => [...provider.name.trim()][0]?.toUpperCas
         @click="openEdit(provider)"
         @keyup.enter.self="openEdit(provider)"
       >
-        <span class="badge" :style="{ background: badgeColor(provider) }" aria-hidden="true">{{ initial(provider) }}</span>
+        <span v-if="provider.type === 'chatgpt'" class="badge chain-badge" aria-hidden="true">
+          <span :class="presetIcon('chatgpt', 'chatgpt')" class="text-[22px]" />
+        </span>
+        <span v-else class="badge" :style="{ background: badgeColor(provider) }" aria-hidden="true">{{ initial(provider) }}</span>
         <div class="main">
           <div class="title">
             <strong>{{ provider.name }}</strong>
+            <Tag v-if="provider.billingMode === 'subscription'" size="small" type="info">{{ t('billing.subscription') }}</Tag>
+            <ChatGptStatusTag v-if="provider.type === 'chatgpt' && hasChatGpt && accounts" :status="accountStatus(provider)" />
             <span v-if="provider.isDefault" class="tag primary"><span class="i-ph-star-fill text-[12px]" />{{ t('common.default') }}</span>
             <span v-if="!provider.typeAvailable" class="tag warn">{{ t('providers.typeMissing') }}</span>
             <span v-if="!provider.capabilities?.includes('chat')" class="tag info" :title="t('providers.decisionOnlyHint')">{{ t('providers.decisionOnly') }}</span>
@@ -363,6 +389,7 @@ const initial = (provider: Provider) => [...provider.name.trim()][0]?.toUpperCas
 
 .title {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   min-width: 0;

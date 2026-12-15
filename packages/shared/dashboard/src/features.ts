@@ -48,6 +48,12 @@ export const OFFICIAL_ADAPTERS: readonly OfficialOption[] = [
 
 export const OFFICIAL_PROVIDERS: readonly OfficialOption[] = [
   {
+    id: 'chatgpt',
+    package: '@mushinjs/plugin-provider-chatgpt',
+    displayName: { en: 'ChatGPT subscription', 'zh-CN': 'ChatGPT 订阅' },
+    description: { en: 'Sign in with ChatGPT to use your subscription', 'zh-CN': '登录 ChatGPT 账号并使用订阅额度' },
+  },
+  {
     id: 'openai',
     package: '@mushinjs/plugin-provider-openai',
     displayName: { en: 'OpenAI & Compatible', 'zh-CN': 'OpenAI 及兼容接口' },

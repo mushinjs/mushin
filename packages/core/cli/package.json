@@ -48,6 +48,7 @@
     "@mushinjs/plugin-database": "workspace:*",
     "@mushinjs/plugin-providers": "workspace:*",
     "@mushinjs/plugin-provider-openai": "workspace:*",
+    "@mushinjs/plugin-provider-chatgpt": "workspace:*",
     "@mushinjs/plugin-provider-anthropic": "workspace:*",
     "@mushinjs/plugin-provider-gemini": "workspace:*",
     "@mushinjs/plugin-provider-typesafe": "workspace:*",

@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { Button, Form, FormItem, Input, Select, type SelectGroup, Tag } from '@mushinjs/ui'
+import { Alert, Button, Form, FormItem, Input, Select, type SelectGroup, Tag } from '@mushinjs/ui'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useDataStore } from '../stores/data'
-import type { ProfileModel } from '../types'
+import type { ProfileModel, Provider } from '../types'
 import IconAction from './IconAction.vue'
 import ModelCaps from './ModelCaps.vue'
 import ModelSelect from './ModelSelect.vue'
@@ -17,6 +17,13 @@ export interface ProfileDraft {
 const draft = defineModel<ProfileDraft>({ required: true })
 const { t } = useI18n()
 const data = useDataStore()
+const providerLabel = (provider: Provider) => provider.billingMode === 'subscription'
+  ? `${provider.name} (${t('billing.subscription')})` : provider.name
+const mixedBilling = computed(() => {
+  const modes = new Set(data.providers.filter((provider) => draft.value.models.some((item) => item.provider === provider.id))
+    .map((provider) => provider.billingMode ?? 'api'))
+  return modes.has('subscription') && modes.has('api')
+})
 
 const SEP = '\u0000'
 const keyOf = (item: ProfileModel) => `${item.provider}${SEP}${item.model}`
@@ -25,7 +32,7 @@ const keyOf = (item: ProfileModel) => `${item.provider}${SEP}${item.model}`
 const listed = computed<SelectGroup[]>(() => data.providers.filter((provider) => provider.models.length).map((provider) => ({
   type: 'group' as const,
   key: provider.id,
-  label: provider.name,
+  label: providerLabel(provider),
   children: provider.models.map((model) => ({ label: model, value: keyOf({ provider: provider.id, model }) })),
 })))
 
@@ -57,7 +64,7 @@ function remove(index: number) {
 
 // A model typed by hand, for names the provider does not list.
 const manual = ref<{ provider: string | null; model: string | null }>({ provider: data.providers.find((item) => item.isDefault)?.id ?? null, model: null })
-const providerOnly = computed(() => data.providers.map((provider) => ({ label: provider.name, value: provider.id })))
+const providerOnly = computed(() => data.providers.map((provider) => ({ label: providerLabel(provider), value: provider.id })))
 
 function addManual() {
   const model = manual.value.model?.trim()
@@ -67,7 +74,7 @@ function addManual() {
   manual.value.model = null
 }
 
-const providerName = (id: string) => data.providers.find((provider) => provider.id === id)?.name ?? id
+const providerName = (id: string) => providerOnly.value.find((option) => option.value === id)?.label ?? id
 </script>
 
 <template>
@@ -97,6 +104,7 @@ const providerName = (id: string) => data.providers.find((provider) => provider.
         <Button :disabled="!manual.provider || !manual.model?.trim()" @click="addManual">{{ t('common.add') }}</Button>
       </div>
     </FormItem>
+    <Alert v-if="mixedBilling" type="info">{{ t('billing.mixed') }}</Alert>
     <FormItem :label="t('profiles.order')" :feedback="t('profiles.orderHint')" required>
       <div v-if="draft.models.length" class="order">
         <div v-for="(item, index) in draft.models" :key="keyOf(item)" class="order-row">
@@ -145,6 +153,7 @@ const providerName = (id: string) => data.providers.find((provider) => provider.
 
 .order-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 4px 4px 4px 8px;
@@ -157,7 +166,8 @@ const providerName = (id: string) => data.providers.find((provider) => provider.
 }
 
 .order-provider {
-  flex: 0 0 auto;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   color: var(--fg2);
   font-size: 13px;
 }

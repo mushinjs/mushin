@@ -74,6 +74,7 @@ export function defaultConfig(): InstanceConfig {
       { id: 'database', package: '@mushinjs/plugin-database', config: {} },
       { id: 'providers', package: '@mushinjs/plugin-providers', config: {} },
       { id: 'provider-openai', package: '@mushinjs/plugin-provider-openai', config: {} },
+      { id: 'provider-chatgpt', package: '@mushinjs/plugin-provider-chatgpt', config: {} },
       { id: 'provider-anthropic', package: '@mushinjs/plugin-provider-anthropic', config: {} },
       { id: 'provider-gemini', package: '@mushinjs/plugin-provider-gemini', config: {} },
       { id: 'provider-typesafe', package: '@mushinjs/plugin-provider-typesafe', config: {} },

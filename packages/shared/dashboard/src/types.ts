@@ -103,7 +103,37 @@ export interface ProviderPreset {
   models?: string[]
 }
 
+export type BillingMode = 'api' | 'subscription' | 'local'
+
+export interface ProviderAccessScope {
+  allowAsGlobalDefault: boolean
+  allowCrossBillingFallback: boolean
+  allowFairy: boolean
+  allowedBotIds: string[]
+  allowedUserIds: string[]
+}
+
+export type ChatGptAccountStatus = 'active' | 'expiring_soon' | 'plan_usage_disabled' | 'reauth_required' | 'quota_exhausted' | 'account_ineligible'
+
+export interface ChatGptAccountSummary {
+  accountId: string
+  email: string
+  label: string
+  status: ChatGptAccountStatus
+  statusDetail?: string
+  quotaResetAt?: number
+  expiresAt: number
+  createdAt: number
+  updatedAt: number
+}
+
+export interface ChatGptAccounts {
+  activeAccountId?: string
+  accounts: ChatGptAccountSummary[]
+}
+
 export interface ProviderType {
+  billingMode?: BillingMode | 'dynamic'
   id: string
   displayName: LocalizedText
   configSchema: JsonSchema
@@ -122,6 +152,8 @@ export interface ProviderTest {
 }
 
 export interface ProviderDraft {
+  billingMode?: BillingMode
+  accessScope?: ProviderAccessScope
   name: string
   type: string
   config: Record<string, any>
@@ -144,6 +176,8 @@ export interface ModelProfile {
 }
 
 export interface Provider {
+  billingMode?: BillingMode
+  accessScope?: ProviderAccessScope
   id: string
   name: string
   type: string

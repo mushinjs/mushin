@@ -225,6 +225,8 @@ export interface ProviderPreset {
 export interface ProviderType<C = any> {
   id: string
   billingMode?: BillingMode | ((config: C) => BillingMode)
+  /** Keep the server's ranking when listing models and choosing the default. */
+  preserveModelOrder?: boolean
   displayName: LocalizedText
   config: z.ZodType<C>
   /** Config keys that hold secrets. They are kept in .env (the config holds `${NAME}` references), resolved before `create`, and masked in every API response. */

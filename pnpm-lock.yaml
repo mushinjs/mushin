@@ -330,6 +330,9 @@ importers:
       '@mushinjs/plugin-provider-anthropic':
         specifier: workspace:*
         version: link:../../providers/anthropic
+      '@mushinjs/plugin-provider-chatgpt':
+        specifier: workspace:*
+        version: link:../../providers/chatgpt
       '@mushinjs/plugin-provider-gemini':
         specifier: workspace:*
         version: link:../../providers/gemini
@@ -722,6 +725,21 @@ importers:
       '@mushinjs/plugin-providers':
         specifier: workspace:*
         version: link:../../plugins/providers
+
+  packages/providers/chatgpt:
+    devDependencies:
+      '@mushinjs/core':
+        specifier: workspace:*
+        version: link:../../core/core
+      '@mushinjs/plugin-flows':
+        specifier: workspace:*
+        version: link:../../plugins/flows
+      '@mushinjs/plugin-providers':
+        specifier: workspace:*
+        version: link:../../plugins/providers
+      '@mushinjs/plugin-storage':
+        specifier: workspace:*
+        version: link:../../plugins/storage
 
   packages/providers/gemini:
     devDependencies:

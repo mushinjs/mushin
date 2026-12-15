@@ -5,6 +5,8 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { call } from '../api'
 import PageHeader from '../components/PageHeader.vue'
+import ChatGptAuthPanel from '../components/ChatGptAuthPanel.vue'
+import { canMakeDefault, providerInput, providerPolicy } from '../providerPolicy'
 import ProviderForm from '../components/ProviderForm.vue'
 import { useFairyStore } from '../stores/fairy'
 import { useDataStore } from '../stores/data'
@@ -24,12 +26,14 @@ const savedId = ref<string>()
 onMounted(() => data.refreshProviders().catch(() => {}))
 
 const step = computed(() => (data.ready ? 2 : 1))
+const selectedType = computed(() => data.providerTypes.find((type) => type.id === draft.value.type))
+const policy = computed(() => providerPolicy(selectedType.value, draft.value))
 
 async function save() {
   saving.value = true
   error.value = ''
   try {
-    const input = { ...draft.value, isDefault: true }
+    const input = { ...providerInput(draft.value, selectedType.value), isDefault: canMakeDefault(policy.value) }
     const provider = savedId.value
       ? await call<Provider>('providers.update', { id: savedId.value, ...input })
       : await call<Provider>('providers.create', input)
@@ -71,6 +75,8 @@ function startFairy() {
     </ol>
 
     <Card v-if="!data.ready" :title="t('setup.providerTitle')">
+      <Alert v-if="policy.billingMode === 'subscription'" class="error" type="info">{{ t('setup.subscription') }}</Alert>
+      <ChatGptAuthPanel v-if="selectedType?.id === 'chatgpt'" />
       <ProviderForm v-if="data.providerTypes.length" v-model="draft" :types="data.providerTypes" :provider-id="savedId" />
       <Alert v-if="error" type="error" class="error">{{ error }}</Alert>
       <Button type="primary" :loading="saving" :disabled="!draft.name || !draft.models.length" @click="save">

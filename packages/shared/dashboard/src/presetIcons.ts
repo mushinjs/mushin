@@ -9,6 +9,7 @@
  * Class names are written out in full so UnoCSS finds them.
  */
 const icons: Record<string, string> = {
+  'chatgpt:chatgpt': 'i-simple-icons-openai',
   'openai:openai': 'i-simple-icons-openai',
   'openai:deepseek': 'i-logos-deepseek-icon',
   'openai:moonshot': 'i-simple-icons-moonshotai',
