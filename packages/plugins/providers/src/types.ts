@@ -1,5 +1,71 @@
 import type { JsonSchema, LocalizedText, Provenance, z } from '@mushinjs/core'
 
+export type BillingMode = 'api' | 'subscription' | 'local'
+
+export type ProviderErrorCode =
+  | 'quota_exhausted'
+  | 'authorization_required'
+  | 'account_ineligible'
+  | 'unsupported_capability'
+  | 'temporarily_unavailable'
+  | 'protocol_error'
+
+export interface ProviderErrorOptions {
+  code: ProviderErrorCode
+  message: string
+  provider?: string
+  billingMode?: BillingMode
+  status?: number
+  upstreamCode?: string
+  param?: string
+  requestId?: string
+  retryable?: boolean
+  cause?: unknown
+}
+
+export class ProviderError extends Error {
+  readonly code: ProviderErrorCode
+  readonly provider?: string
+  readonly billingMode?: BillingMode
+  readonly status?: number
+  readonly upstreamCode?: string
+  readonly param?: string
+  readonly requestId?: string
+  readonly retryable: boolean
+
+  constructor(options: ProviderErrorOptions) {
+    super(options.message, options.cause !== undefined ? { cause: options.cause } : undefined)
+    this.name = 'ProviderError'
+    this.code = options.code
+    this.provider = options.provider
+    this.billingMode = options.billingMode
+    this.status = options.status
+    this.upstreamCode = options.upstreamCode
+    this.param = options.param
+    this.requestId = options.requestId
+    this.retryable = options.retryable ?? (options.code === 'temporarily_unavailable')
+  }
+}
+
+export interface ProviderAccessScope {
+  allowAsGlobalDefault: boolean
+  allowCrossBillingFallback: boolean
+  allowFairy: boolean
+  /** Empty lists impose no restriction. */
+  allowedBotIds: string[]
+  allowedUserIds: string[]
+}
+
+export interface SubscriptionAccessScope extends ProviderAccessScope {
+  allowAsGlobalDefault: false
+}
+
+export interface LlmCallerContext {
+  source?: 'fairy' | 'bot' | 'flow' | 'knowledge' | 'system'
+  botId?: string
+  userId?: string
+}
+
 export interface ToolCall {
   id: string
   name: string
@@ -158,6 +224,7 @@ export interface ProviderPreset {
 
 export interface ProviderType<C = any> {
   id: string
+  billingMode?: BillingMode | ((config: C) => BillingMode)
   displayName: LocalizedText
   config: z.ZodType<C>
   /** Config keys that hold secrets. They are kept in .env (the config holds `${NAME}` references), resolved before `create`, and masked in every API response. */
@@ -178,6 +245,9 @@ export interface ProviderTest {
 
 export interface ProviderRecord {
   id: string
+  /** Retained when the provider plugin is unavailable. */
+  billingMode?: BillingMode
+  accessScope?: ProviderAccessScope
   name: string
   type: string
   config: Record<string, any>
@@ -206,6 +276,7 @@ export interface ModelProfile {
 }
 
 export interface LlmChatOptions extends Omit<ChatRequest, 'model'> {
+  caller?: LlmCallerContext
   /** Provider record id or profile id; the default provider when omitted. */
   provider?: string
   /** Model name; the provider's default model when omitted. Ignored for a profile, which names its own models. */
@@ -213,6 +284,7 @@ export interface LlmChatOptions extends Omit<ChatRequest, 'model'> {
 }
 
 export interface LlmEmbedOptions {
+  caller?: LlmCallerContext
   /** Provider record id; the default provider when omitted. */
   provider?: string
   /** Embedding model name; required, since a provider's default model is a chat model. */
@@ -231,6 +303,7 @@ export interface LlmEmbedResult {
 }
 
 export interface LlmDecideOptions extends Omit<DecisionRequest, 'model'> {
+  caller?: LlmCallerContext
   /** Provider record id; the default decision provider when omitted. */
   provider?: string
   /** Model name; the provider's default model when omitted. */

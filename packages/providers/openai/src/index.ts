@@ -1,7 +1,8 @@
 import OpenAI, { AzureOpenAI } from 'openai'
 import { type Context, field, z } from '@mushinjs/core'
+import { classifyProviderError, SUBSCRIPTION_HARD_STOP_CODES } from '@mushinjs/plugin-providers'
 import type {
-  ChatRequest, ChatResponse, EmbedRequest, EmbedResponse, FinishReason, LlmMessage, ProviderClient, StreamEvent, ToolCall,
+  BillingMode, ChatRequest, ChatResponse, EmbedRequest, EmbedResponse, FinishReason, LlmMessage, ProviderClient, StreamEvent, ToolCall,
 } from '@mushinjs/plugin-providers'
 import { responsesChat, responsesStream } from './responses'
 
@@ -24,6 +25,15 @@ export const ProviderConfig = z.object({
 })
 
 export type ProviderConfig = z.infer<typeof ProviderConfig>
+
+export function isLocalOpenAIEndpoint(config: Pick<ProviderConfig, 'baseURL' | 'apiKey'>): boolean {
+  const host = URL.parse(config.baseURL)?.hostname
+  return !config.apiKey?.trim() && (host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]')
+}
+
+export function resolveSdkMaxRetries(billingMode?: BillingMode, configured?: number): number {
+  return billingMode === 'subscription' ? 0 : (configured ?? 1)
+}
 
 export const AzureConfig = z.object({
   endpoint: z.url().meta(field('Endpoint', 'Resource endpoint, such as https://my-resource.openai.azure.com', {
@@ -89,6 +99,7 @@ function toOpenAIMessages(messages: LlmMessage[]): Params['messages'] {
 }
 
 export interface OpenAIClientOptions {
+  billingMode?: BillingMode
   /** Send the token limit as `max_completion_tokens` rather than the older `max_tokens`. */
   completionTokens?: boolean
   /** Chat through the Responses API instead of Chat Completions. */
@@ -113,33 +124,40 @@ export class OpenAIClient implements ProviderClient {
       return { value: await send(params), effortIgnored }
     } catch (error) {
       if (!('reasoning_effort' in params) || !request.tools?.length || !(error instanceof OpenAI.APIError) || error.status !== 400 || !/reasoning_effort/.test(error.message)) throw error
+      const classified = classifyProviderError(error, { billingMode: this.options.billingMode })
+      if (classified && SUBSCRIPTION_HARD_STOP_CODES.has(classified.code)) throw error
       this.noEffortWithTools.add(request.model)
       return { value: await send(this.params(request)), effortIgnored: true }
     }
   }
 
-  static fromConfig(config: ProviderConfig) {
+  static fromConfig(config: ProviderConfig, options?: { maxRetries?: number; billingMode?: BillingMode; fetch?: typeof globalThis.fetch }) {
     const sdk = new OpenAI({
       baseURL: config.baseURL,
       // The SDK refuses an empty key; local servers ignore it.
       apiKey: config.apiKey || 'not-needed',
       defaultHeaders: config.headers,
-      maxRetries: 1,
+      maxRetries: resolveSdkMaxRetries(options?.billingMode, options?.maxRetries),
+      fetch: options?.fetch,
     })
     // OpenAI's own API wants max_completion_tokens; compatible services still expect max_tokens.
     const official = new URL(config.baseURL).hostname === 'api.openai.com'
-    return new OpenAIClient(sdk, { completionTokens: official, responses: config.api === 'responses' || (config.api !== 'chat' && official) })
+    return new OpenAIClient(sdk, {
+      billingMode: options?.billingMode,
+      completionTokens: official,
+      responses: config.api === 'responses' || (config.api !== 'chat' && official),
+    })
   }
 
   /** `fetch` replaces the SDK's HTTP client, for tests. */
-  static fromAzure(config: AzureConfig, fetch?: typeof globalThis.fetch) {
+  static fromAzure(config: AzureConfig, fetch?: typeof globalThis.fetch, options?: { maxRetries?: number }) {
     const sdk = new AzureOpenAI({
       ...(fetch ? { fetch } : {}),
       endpoint: config.endpoint,
       apiKey: config.apiKey,
       apiVersion: config.apiVersion,
       ...(config.deployment ? { deployment: config.deployment } : {}),
-      maxRetries: 1,
+      maxRetries: resolveSdkMaxRetries('api', options?.maxRetries),
     })
     // Azure takes max_completion_tokens on every current API version, and reasoning models require it.
     return new OpenAIClient(sdk, { completionTokens: true })
@@ -188,7 +206,7 @@ export class OpenAIClient implements ProviderClient {
 
   async *stream(request: ChatRequest): AsyncIterable<StreamEvent> {
     if (this.options.responses) {
-      yield* responsesStream(this.sdk, request)
+      yield* responsesStream(this.sdk, request, this.options.billingMode)
       return
     }
     const { value: stream, effortIgnored } = await this.create(request, (params) => this.sdk.chat.completions.create(
@@ -243,6 +261,7 @@ export class OpenAIClient implements ProviderClient {
 export function apply(ctx: Context) {
   ctx.llm.defineType({
     id: 'openai',
+    billingMode: (config) => isLocalOpenAIEndpoint(config) ? 'local' : 'api',
     displayName: { en: 'OpenAI-compatible', 'zh-CN': 'OpenAI 兼容' },
     config: ProviderConfig,
     secrets: ['apiKey'],
@@ -273,6 +292,7 @@ export function apply(ctx: Context) {
 
   ctx.llm.defineType({
     id: 'azure-openai',
+    billingMode: 'api',
     displayName: 'Azure OpenAI',
     config: AzureConfig,
     secrets: ['apiKey'],

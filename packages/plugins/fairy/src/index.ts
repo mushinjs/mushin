@@ -1040,6 +1040,7 @@ export class Fairy extends Service {
       const provider = options.provider ?? this.config.provider
       const model = options.provider ? options.model : options.model ?? this.config.model
       for await (const event of this.home.llm.stream({
+        caller: { source: 'fairy' },
         provider,
         model,
         ...(options.effort ?? this.config.effort ? { effort: options.effort ?? this.config.effort } : {}),

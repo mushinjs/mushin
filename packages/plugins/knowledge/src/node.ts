@@ -42,8 +42,10 @@ export function searchNode(knowledge: Knowledge): NodeType {
       const { config, inputs, session, signal, logger, run } = context
       const query = String(inputs.query || session.text).trim()
       const bases = (config.bases as string[] | undefined) ?? []
+      const chatProvider = (await context.persona())?.provider || context.provider
       const result = await knowledge.search({
         query,
+        billing: { chatProvider },
         ...(bases.length ? { bases } : {}),
         topK: Number(config.topK ?? 3),
         minScore: Number(config.minScore ?? 0.3),

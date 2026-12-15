@@ -551,6 +551,10 @@ const incrementNode: NodeType = {
   },
 }
 
+function flowCaller(context: Pick<NodeContext<unknown>, 'bot' | 'session'>) {
+  return { source: 'flow' as const, botId: context.bot?.id, userId: context.session.user.id }
+}
+
 function requireLlm(context: { llm?: LlmLike }): LlmLike {
   if (!context.llm) throw new FlowError('No LLM provider is available; add one under Providers')
   return context.llm
@@ -830,6 +834,7 @@ const chatNode: NodeType = {
       : { role, content })
     const definitions = tools.map((tool) => ({ name: tool.name, description: tool.description, parameters: toJsonSchema(tool.parameters) }))
     const ask = (offerTools: boolean) => llm.chat({
+      caller: flowCaller(context),
       provider: config.provider || persona?.provider || provider,
       model: config.model || persona?.model,
       maxTokens: config.maxTokens,
@@ -843,8 +848,10 @@ const chatNode: NodeType = {
       try {
         result = await ask(true)
       } catch (error) {
+        // Providers is an optional peer for flows that never call an LLM.
         if (!urls.length || timeout.aborted) throw error
-        // Most likely a model that cannot read images: ask again with the text and a note instead.
+        const providers = await import('@mushinjs/plugin-providers').catch(() => undefined)
+        if (timeout.aborted || !providers?.isImageCapabilityError?.(error)) throw error
         logger.warn('%s failed with images (%s); asking again without them', context.node.label, (error as Error)?.message ?? error)
         const index = messages.findIndex((message) => Array.isArray(message.content))
         const text = messages[index].content[0].text
@@ -948,6 +955,7 @@ async function inVoice(context: NodeContext<any>, text: string) {
   if (!persona?.rewrite || !context.llm || !text.trim()) return text
   try {
     const result = await context.llm.chat({
+      caller: flowCaller(context),
       provider: persona.provider || context.provider,
       model: persona.model,
       maxTokens: 1000,
@@ -988,6 +996,7 @@ const classifyNode: NodeType = {
     const { config, inputs, session, provider, signal } = context
     const labels = (config.labels as string[]).map((label) => label.trim()).filter(Boolean)
     const result = await requireLlm(context).chat({
+      caller: flowCaller(context),
       provider: config.provider || provider,
       model: config.model || undefined,
       maxTokens: 256,

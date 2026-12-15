@@ -155,7 +155,7 @@ export async function apply(ctx: Context, raw: Config) {
   const config = Config.parse(raw ?? {})
   const logger = ctx.logger('demo')
 
-  ctx.llm.defineType(demoProviderType)
+  ctx.llm.defineType({ ...demoProviderType, billingMode: 'local' })
   ctx.bots.defineAdapter(sandboxAdapter)
 
   ctx.actions.define({

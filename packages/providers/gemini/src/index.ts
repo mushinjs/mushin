@@ -167,6 +167,7 @@ export class GeminiClient implements ProviderClient {
 export function apply(ctx: Context) {
   ctx.llm.defineType({
     id: TYPE,
+    billingMode: 'api',
     displayName: 'Google Gemini',
     config: ProviderConfig,
     secrets: ['apiKey'],

@@ -223,6 +223,7 @@ export class AnthropicClient implements ProviderClient {
 export function apply(ctx: Context) {
   ctx.llm.defineType({
     id: TYPE,
+    billingMode: 'api',
     displayName: 'Anthropic',
     config: ProviderConfig,
     secrets: ['apiKey'],

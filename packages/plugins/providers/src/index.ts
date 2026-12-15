@@ -1,11 +1,16 @@
+import { isDeepStrictEqual } from 'node:util'
 import { Context, envReference, isMasked, mask, MushinError, randomId, Service, toJsonSchema, usage, z } from '@mushinjs/core'
 import type {} from '@mushinjs/plugin-storage'
+import { classifyProviderError, normalizeAccessScope, SUBSCRIPTION_HARD_STOP_CODES } from './errors'
+import { ProviderError } from './types'
 import type {
+  BillingMode, LlmCallerContext, ProviderAccessScope,
   ChatRequest, DecisionQuestion, LlmChatOptions, LlmMessage, LlmDecideOptions, LlmDecideResult, LlmEmbedOptions, LlmEmbedResult, LlmResult, ModelProfile,
   ProviderCapability, ProviderClient, ProviderRecord, ProviderTest, ProviderType, StreamEvent,
 } from './types'
 
 export * from './types'
+export * from './errors'
 
 declare module '@mushinjs/core' {
   interface Context {
@@ -50,6 +55,12 @@ interface Target {
   model: string
 }
 
+/** Keep the policy of the original request even if its provider is edited in flight. */
+interface BillingPolicy {
+  billingMode: BillingMode
+  accessScope: ProviderAccessScope
+}
+
 const providerInput = z.object({
   name: z.string().min(1).describe('Display name, such as "DeepSeek"'),
   type: z.string().describe('Provider type id from providers.types, such as "openai" or "anthropic"'),
@@ -57,6 +68,13 @@ const providerInput = z.object({
   models: z.array(z.string()).optional().describe('Models offered by this provider'),
   defaultModel: z.string().optional().describe('Model used when a request names none; any name the provider accepts, listed or not. Empty clears it'),
   isDefault: z.boolean().optional().describe('Make this the default provider'),
+  accessScope: z.object({
+    allowAsGlobalDefault: z.boolean(),
+    allowCrossBillingFallback: z.boolean(),
+    allowFairy: z.boolean(),
+    allowedBotIds: z.array(z.string()),
+    allowedUserIds: z.array(z.string()),
+  }).partial().optional(),
 })
 
 const profileInput = z.object({
@@ -146,6 +164,11 @@ export class LlmService extends Service {
     const stored = await this.home.storage.get<StoredProviders>(STORAGE_KEY)
     this.records = stored?.providers ?? []
     this.profileRecords = stored?.profiles ?? []
+    let changed = false
+    for (const record of this.records) {
+      if (this.normalizeRecord(record)) changed = true
+    }
+    if (changed) await this.save()
     this.logger.info('loaded %d provider(s)', this.records.length)
     yield* this.defineActions()
   }
@@ -157,7 +180,7 @@ export class LlmService extends Service {
       if (this.typeStore.has(type.id)) throw new Error(`provider type "${type.id}" is already defined`)
       this.typeStore.set(type.id, type)
       this.logger.info('provider type %s is available', type.id)
-      this.secureRecords(type as ProviderType).catch((error) => this.logger.warn('could not move the keys of %s providers to .env: %s', type.id, error))
+      this.refreshRecords(type).catch((error) => this.logger.warn('could not refresh %s providers: %s', type.id, error))
       ctx.emit('providers/changed')
       return () => {
         this.typeStore.delete(type.id)
@@ -173,6 +196,7 @@ export class LlmService extends Service {
   types() {
     return [...this.typeStore.values()].map((type) => ({
       id: type.id,
+      billingMode: typeof type.billingMode === 'function' ? 'dynamic' as const : (type.billingMode ?? 'api'),
       displayName: type.displayName,
       configSchema: toJsonSchema(type.config),
       secrets: type.secrets ?? [],
@@ -200,9 +224,55 @@ export class LlmService extends Service {
     return this.capabilities(record).includes(capability)
   }
 
+  private configuredMode(type: ProviderType, config: ProviderRecord['config']): BillingMode {
+    return typeof type.billingMode === 'function' ? type.billingMode(this.liveConfig(type, config)) : (type.billingMode ?? 'api')
+  }
+
+  billingMode(recordOrId: ProviderRecord | string): BillingMode {
+    const record = typeof recordOrId === 'string' ? this.get(recordOrId) : recordOrId
+    const type = this.typeStore.get(record.type)
+    return type ? this.configuredMode(type, record.config) : (record.billingMode ?? 'api')
+  }
+
+  private billingPolicy(record: ProviderRecord): BillingPolicy {
+    const billingMode = this.billingMode(record)
+    return { billingMode, accessScope: normalizeAccessScope(billingMode, record.accessScope) }
+  }
+
+  accessScope(recordOrId: ProviderRecord | string): ProviderAccessScope {
+    return this.billingPolicy(typeof recordOrId === 'string' ? this.get(recordOrId) : recordOrId).accessScope
+  }
+
+  canBeGlobalDefault(record: ProviderRecord): boolean {
+    const { billingMode, accessScope } = this.billingPolicy(record)
+    return billingMode !== 'subscription' && accessScope.allowAsGlobalDefault
+  }
+
+  private primaryProvider(id?: string) {
+    if (!id) return this.defaultProvider('chat')
+    const profile = this.profileRecords.find((item) => item.id === id)
+    if (!profile) return this.records.find((record) => record.id === id)
+    for (const model of profile.models) {
+      const record = this.records.find((item) => item.id === model.provider)
+      if (record) return record
+    }
+  }
+
+  resolveBillingMode(providerOrProfileId?: string): BillingMode | undefined {
+    const record = this.primaryProvider(providerOrProfileId)
+    return record && this.billingMode(record)
+  }
+
+  isSubscriptionOnly(providerOrProfileId?: string): boolean {
+    const record = this.primaryProvider(providerOrProfileId)
+    if (!record) return false
+    const { billingMode, accessScope } = this.billingPolicy(record)
+    return billingMode === 'subscription' && !accessScope.allowCrossBillingFallback
+  }
+
   /** The default provider that can do `capability`, or the first such one if none is marked default. */
   defaultProvider(capability: ProviderCapability = 'chat') {
-    const able = this.records.filter((record) => this.supports(record, capability))
+    const able = this.records.filter((record) => this.supports(record, capability) && this.canBeGlobalDefault(record))
     return able.find((record) => record.isDefault) ?? able[0]
   }
 
@@ -211,19 +281,35 @@ export class LlmService extends Service {
     return this.records.some((record) => record.lastTest?.ok && this.supports(record, 'chat'))
   }
 
-  /** Moves keys an older version saved in plain text to .env, once their type is known. */
-  private async secureRecords(type: ProviderType) {
+  /** Repair persisted policy even when the provider plugin has not loaded yet. */
+  private normalizeRecord(record: ProviderRecord) {
+    const mode = this.billingMode(record)
+    const scope = this.updatedScope(mode, {}, record)
+    let changed = record.billingMode !== mode || !isDeepStrictEqual(record.accessScope, scope)
+    record.billingMode = mode
+    record.accessScope = scope
+    if (!this.canBeGlobalDefault(record) && record.isDefault !== false) {
+      record.isDefault = false
+      changed = true
+    }
+    return changed
+  }
+
+  /** Refresh all billing markers before yielding to secret migration or plugin unload. */
+  private async refreshRecords(type: ProviderType) {
+    const records = this.records.filter((record) => record.type === type.id)
+    let changed = false
+    for (const record of records) {
+      if (this.normalizeRecord(record)) changed = true
+    }
     let moved = 0
-    for (const record of this.records) {
-      if (record.type !== type.id) continue
+    for (const record of records) {
       const result = await this.secureConfig(type, record, record.config)
       record.config = result.config
       moved += result.moved.length
     }
-    if (moved) {
-      await this.save()
-      this.logger.info('moved %d %s provider key(s) to .env', moved, type.id)
-    }
+    if (changed || moved) await this.save()
+    if (moved) this.logger.info('moved %d %s provider key(s) to .env', moved, type.id)
   }
 
   /** Puts the secrets of a provider's config into .env and returns the config with `${NAME}` references. */
@@ -244,7 +330,11 @@ export class LlmService extends Service {
       // A `${NAME}` reference is not a secret: it shows where the key is.
       if (typeof config[key] === 'string' && envReference(config[key]) === undefined) config[key] = mask(config[key])
     }
-    return { ...record, config, typeAvailable: this.typeStore.has(record.type), capabilities: this.capabilities(record) }
+    return {
+      ...record, config, typeAvailable: this.typeStore.has(record.type), capabilities: this.capabilities(record),
+      ...this.billingPolicy(record),
+      isDefault: this.canBeGlobalDefault(record) && Boolean(record.isDefault),
+    }
   }
 
   private requireType(id: string) {
@@ -267,21 +357,41 @@ export class LlmService extends Service {
     this.home.emit('providers/changed')
   }
 
+  private updatedScope(mode: BillingMode, input: Partial<z.infer<typeof providerInput>>, previous?: ProviderRecord) {
+    if (mode === 'subscription' && (input.isDefault || input.accessScope?.allowAsGlobalDefault)) {
+      throw new MushinError('invalid_input', 'A subscription provider cannot be the global default')
+    }
+    // Never inherit an API provider's permissive fallback default when switching to a subscription.
+    const scope = normalizeAccessScope(mode, {
+      ...previous?.accessScope,
+      ...(mode === 'subscription' && previous?.billingMode !== mode ? { allowCrossBillingFallback: false } : {}),
+      ...input.accessScope,
+    })
+    if (input.isDefault && !scope.allowAsGlobalDefault) throw new MushinError('invalid_input', 'This provider cannot be the global default')
+    return scope
+  }
+
   async create(input: z.infer<typeof providerInput>) {
     const type = this.requireType(input.type)
+    const config = this.validateConfig(type, input.config)
+    const billingMode = this.configuredMode(type, config)
+    const accessScope = this.updatedScope(billingMode, input)
     const id = randomId()
     const record: ProviderRecord = {
       id,
       name: input.name,
       type: input.type,
-      config: (await this.secureConfig(type, { id, name: input.name }, this.validateConfig(type, input.config))).config,
+      config: (await this.secureConfig(type, { id, name: input.name }, config)).config,
+      billingMode,
+      accessScope,
+      isDefault: false,
       models: input.models ?? [],
       defaultModel: input.defaultModel || chatModelsFirst(input.models ?? [])[0],
       createdAt: Date.now(),
     }
     // The first chat provider becomes the default; a decision-only one never takes it on its own.
     const chat = type.capabilities?.includes('chat') ?? true
-    if (input.isDefault || (chat && !this.defaultProvider('chat'))) this.markDefault(record)
+    if (this.canBeGlobalDefault(record) && (input.isDefault || (chat && !this.defaultProvider('chat')))) this.markDefault(record)
     this.records.push(record)
     await this.save()
     this.logger.info('created provider %s', this.label(record))
@@ -291,19 +401,26 @@ export class LlmService extends Service {
   async update(id: string, patch: Partial<z.infer<typeof providerInput>>) {
     const record = this.get(id)
     const type = this.requireType(patch.type ?? record.type)
+    let config = record.config
     if (patch.config) {
       // Masked values come back unchanged from the dashboard; keep the stored secret.
       const merged = { ...patch.config }
       for (const key of type.secrets ?? []) {
         if (isMasked(merged[key])) merged[key] = record.config[key]
       }
-      record.config = (await this.secureConfig(type, { ...record, name: patch.name ?? record.name }, this.validateConfig(type, merged))).config
+      config = this.validateConfig(type, merged)
     }
+    const mode = this.configuredMode(type, config)
+    const scope = this.updatedScope(mode, patch, record)
+    if (patch.config) record.config = (await this.secureConfig(type, { ...record, name: patch.name ?? record.name }, config)).config
+    record.billingMode = mode
+    record.accessScope = scope
     if (patch.name !== undefined) record.name = patch.name
     if (patch.type !== undefined) record.type = patch.type
     if (patch.models !== undefined) record.models = patch.models
     if (patch.defaultModel !== undefined) record.defaultModel = patch.defaultModel || undefined
-    if (patch.isDefault) this.markDefault(record)
+    if (!this.canBeGlobalDefault(record)) record.isDefault = false
+    else if (patch.isDefault) this.markDefault(record)
     record.lastTest = undefined
     this.clients.delete(id)
     await this.save()
@@ -314,7 +431,7 @@ export class LlmService extends Service {
   async delete(id: string) {
     const record = this.get(id)
     this.records = this.records.filter((item) => item !== record)
-    const next = this.defaultProvider('chat') ?? this.records[0]
+    const next = this.defaultProvider('chat') ?? this.records.find((item) => this.canBeGlobalDefault(item))
     if (record.isDefault && next) this.markDefault(next)
     this.clients.delete(id)
     // Profiles keep their other models; a profile left with none stays so its users see why it fails.
@@ -325,6 +442,7 @@ export class LlmService extends Service {
   }
 
   private markDefault(record: ProviderRecord) {
+    if (!this.canBeGlobalDefault(record)) throw new MushinError('invalid_input', 'This provider cannot be the global default')
     for (const item of this.records) item.isDefault = false
     record.isDefault = true
   }
@@ -423,16 +541,26 @@ export class LlmService extends Service {
     }
     const model = options.model ?? record.defaultModel ?? record.models[0]
     if (!model) throw new MushinError('invalid_input', `Provider "${record.name}" has no model set`)
-    return { record, model, client: this.client(record) }
+    return { record, model }
+  }
+
+  private assertAccessScope(record: ProviderRecord, policy: BillingPolicy, caller?: LlmCallerContext) {
+    const { accessScope: scope, billingMode } = policy
+    const fairy = caller?.source === 'fairy'
+    const deniedBot = !fairy && scope.allowedBotIds.length > 0 && (!caller?.botId || !scope.allowedBotIds.includes(caller.botId))
+    const deniedUser = scope.allowedUserIds.length > 0 && (!caller?.userId || !scope.allowedUserIds.includes(caller.userId))
+    if ((fairy && !scope.allowFairy) || deniedBot || deniedUser) {
+      throw new ProviderError({
+        code: 'authorization_required', provider: record.id, billingMode,
+        message: `Provider "${record.name}" does not allow this caller`,
+      })
+    }
   }
 
   /** Where a request goes: one provider and model, or a profile's models in order. */
   private targets(options: { provider?: string; model?: string }): Target[] {
     const profile = options.provider ? this.profileRecords.find((item) => item.id === options.provider) : undefined
-    if (!profile) {
-      const { record, model } = this.resolve(options)
-      return [{ record, model }]
-    }
+    if (!profile) return [this.resolve(options)]
     const targets = profile.models.flatMap((item) => {
       const record = this.records.find((provider) => provider.id === item.provider)
       return record ? [{ record, model: item.model }] : []
@@ -441,13 +569,18 @@ export class LlmService extends Service {
     return targets
   }
 
-  /** Logs a failed model of a profile and says whether to try the next one. */
-  private fallBack(targets: Target[], index: number, error: unknown, signal?: AbortSignal) {
-    if (signal?.aborted || index === targets.length - 1) return false
+  /** Rethrows the classified failure unless the next model is an allowed fallback. */
+  private fallBack(targets: Target[], index: number, error: unknown, policy: BillingPolicy, signal?: AbortSignal, streamed = false) {
     const { record, model } = targets[index]
     const next = targets[index + 1]
+    const { billingMode, accessScope } = policy
+    const classified = classifyProviderError(error, { provider: record.id, billingMode })
+    if (!next || signal?.aborted || streamed
+      || (billingMode === 'subscription' && classified && SUBSCRIPTION_HARD_STOP_CODES.has(classified.code))
+      || (!accessScope.allowCrossBillingFallback && billingMode !== this.billingMode(next.record))) {
+      throw classified ?? error
+    }
     this.logger.warn('falling back from %s (%s) to %s (%s): %s', record.id, model, next.record.id, next.model, error instanceof Error ? error.message : error)
-    return true
   }
 
   /** Counts a request against the message being handled, if any; see `usage` in core. */
@@ -490,15 +623,18 @@ export class LlmService extends Service {
   /** Runs one chat completion through the chosen (or default) provider. */
   async chat(options: LlmChatOptions): Promise<LlmResult> {
     const targets = this.targets(options)
+    const { caller, ...request } = options
     for (let index = 0; ; index++) {
       const { record, model } = targets[index]
+      const policy = this.billingPolicy(record)
       const start = Date.now()
       try {
-        const response = await this.client(record).chat({ ...options, model } satisfies ChatRequest)
+        this.assertAccessScope(record, policy, caller)
+        const response = await this.client(record).chat({ ...request, model })
         return this.result(record, model, start, response, options)
       } catch (error) {
         this.logRequestError(record, model, error, start, chatKind(options))
-        if (!this.fallBack(targets, index, error, options.signal)) throw error
+        this.fallBack(targets, index, error, policy, options.signal)
       }
     }
   }
@@ -506,17 +642,23 @@ export class LlmService extends Service {
   /** Streams text deltas, then yields the final result. Falls back to `chat` for clients without streaming. */
   async *stream(options: LlmChatOptions): AsyncGenerator<StreamEvent | { type: 'result'; result: LlmResult }> {
     const targets = this.targets(options)
+    const { caller, ...params } = options
     for (let index = 0; ; index++) {
       const { record, model } = targets[index]
+      const policy = this.billingPolicy(record)
       const start = Date.now()
-      const request: ChatRequest = { ...options, model }
+      const request: ChatRequest = { ...params, model }
       // Once text has reached the caller, a fallback would repeat it, so only a silent failure falls back.
       let streamed = false
       try {
+        this.assertAccessScope(record, policy, caller)
         const client = this.client(record)
         if (!client.stream) {
           const response = await client.chat(request)
-          if (response.text) yield { type: 'delta', text: response.text }
+          if (response.text) {
+            streamed = true
+            yield { type: 'delta', text: response.text }
+          }
           yield { type: 'result', result: this.result(record, model, start, response, request) }
           return
         }
@@ -529,7 +671,7 @@ export class LlmService extends Service {
         return
       } catch (error) {
         this.logRequestError(record, model, error, start, chatKind(request))
-        if (streamed || !this.fallBack(targets, index, error, options.signal)) throw error
+        this.fallBack(targets, index, error, policy, options.signal, streamed)
       }
     }
   }
@@ -543,10 +685,13 @@ export class LlmService extends Service {
     }
   }
 
-  /** Embeds texts through a provider, `EMBED_BATCH` at a time; each batch is retried once. */
+  /** Only transient failures outside subscriptions may retry a batch once. */
   async embed(options: LlmEmbedOptions): Promise<LlmEmbedResult> {
     const record = options.provider ? this.get(options.provider) : this.defaultProvider('chat')
     if (!record) throw new MushinError('unavailable', 'No LLM provider is configured. Add one in Providers first.')
+    const policy = this.billingPolicy(record)
+    this.assertAccessScope(record, policy, options.caller)
+    const { billingMode } = policy
     const client = this.client(record)
     if (!client.embed) throw new MushinError('unavailable', `Provider "${record.name}" cannot embed text`)
     const vectors: number[][] = []
@@ -555,14 +700,17 @@ export class LlmService extends Service {
     for (let index = 0; index < options.texts.length; index += EMBED_BATCH) {
       const input = options.texts.slice(index, index + EMBED_BATCH)
       let response
-      try {
-        response = await client.embed({ model: options.model, input, signal: options.signal }).catch((error) => {
-          if (options.signal?.aborted) throw error
-          return client.embed!({ model: options.model, input, signal: options.signal })
-        })
-      } catch (error) {
-        this.logRequestError(record, options.model, error, start, 'embed')
-        throw error
+      for (let attempt = 0; ; attempt++) {
+        try {
+          response = await client.embed({ model: options.model, input, signal: options.signal })
+          break
+        } catch (error) {
+          const classified = classifyProviderError(error, { provider: record.id, billingMode })
+          if (!attempt && !options.signal?.aborted && billingMode !== 'subscription'
+            && classified?.code === 'temporarily_unavailable' && classified.retryable) continue
+          this.logRequestError(record, options.model, error, start, 'embed')
+          throw classified ?? error
+        }
       }
       if (response.vectors.length !== input.length) throw new MushinError('unavailable', `Provider "${record.name}" returned ${response.vectors.length} vectors for ${input.length} texts`)
       vectors.push(...response.vectors)
@@ -575,7 +723,10 @@ export class LlmService extends Service {
 
   /** Asks a decision provider structured questions about a state. */
   async decide(options: LlmDecideOptions): Promise<LlmDecideResult> {
-    const { record, model, client } = this.resolve(options, 'decision')
+    const { record, model } = this.resolve(options, 'decision')
+    const policy = this.billingPolicy(record)
+    this.assertAccessScope(record, policy, options.caller)
+    const client = this.client(record)
     if (!client.decide) throw new MushinError('unavailable', `Provider "${record.name}" cannot answer decisions`)
     const start = Date.now()
     let response
@@ -583,7 +734,7 @@ export class LlmService extends Service {
       response = await client.decide({ model, state: options.state, questions: options.questions, assets: options.assets, signal: options.signal })
     } catch (error) {
       this.logRequestError(record, model, error, start, 'decision')
-      throw error
+      throw classifyProviderError(error, { provider: record.id, billingMode: policy.billingMode }) ?? error
     }
     const latencyMs = Date.now() - start
     this.report('decision', record, model, latencyMs, response.usage)
@@ -614,7 +765,8 @@ export class LlmService extends Service {
     try {
       // A decision-only provider answers a small true-or-false question instead of chatting.
       const capability = this.supports(record, 'chat') ? 'chat' : 'decision'
-      const { model, client } = this.resolve({ provider: id }, capability)
+      const { model } = this.resolve({ provider: id }, capability)
+      const client = this.client(record)
       const signal = AbortSignal.timeout(60_000)
       if (capability === 'chat') {
         await client.chat({ model, messages: [{ role: 'user', content: 'Reply with OK.' }], maxTokens: 256, signal })

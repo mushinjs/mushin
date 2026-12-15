@@ -5,7 +5,7 @@ import { type Context, type MessageRecord, MushinError, randomId, Service, z } f
 import { type BotRole, roleAtLeast, type Session } from '@mushinjs/plugin-bots'
 import type { Query } from '@mushinjs/plugin-database'
 import type { FlowNode } from '@mushinjs/plugin-flows'
-import type {} from '@mushinjs/plugin-providers'
+import type { BillingMode } from '@mushinjs/plugin-providers'
 import type {} from '@mushinjs/plugin-storage'
 import { type Candidate, candidateText, LEARN_PROMPT, parseCandidates, transcript } from './learn'
 import { searchNode } from './node'
@@ -155,12 +155,34 @@ export interface KnowledgeHit extends SearchHit {
   docTitle: string
 }
 
+const embeddingPolicy = z.enum(['warn', 'block'])
+export type EmbeddingBillingPolicy = z.infer<typeof embeddingPolicy>
+
+export interface KnowledgeSearchBillingContext {
+  chatProvider?: string
+  /** Overrides the mode inferred from the provider or profile. */
+  chatBillingMode?: BillingMode
+  /** Overrides both the provider and the explicit mode. */
+  subscriptionOnly?: boolean
+  apiEmbeddingPolicy?: EmbeddingBillingPolicy
+}
+
+export interface KnowledgeSearchInput {
+  bases?: string[]
+  query: string
+  topK?: number
+  minScore?: number
+  signal?: AbortSignal
+  billing?: KnowledgeSearchBillingContext
+}
+
 export interface KnowledgeSearch {
   hits: KnowledgeHit[]
   /** Searched by meaning too (at least one base has an embedding model that answered). */
   semantic: boolean
-  /** Problems that made a base fall back to keywords, such as the embedding model failing. */
+  /** Billing notices and problems that made a base fall back to keywords. */
   warnings: string[]
+  embeddingBillingModes?: BillingMode[]
 }
 
 /** A hit as a reply's provenance and a run's state keep it. */
@@ -228,6 +250,7 @@ function publicChunk({ vector, ...row }: ChunkRow): KnowledgeChunk {
  */
 export class Knowledge extends Service {
   static inject = ['storage', 'actions', 'llm', 'bots', 'model', 'database']
+  static Config = z.object({ apiEmbeddingPolicy: embeddingPolicy.default('warn') })
 
   private home: Context
   private indexes = new Map<string, SearchIndex>()
@@ -240,7 +263,7 @@ export class Knowledge extends Service {
   private learnState: Record<string, number> = {}
   private usage: { day: string; counts: Record<string, number> } = { day: '', counts: {} }
 
-  constructor(ctx: Context) {
+  constructor(ctx: Context, private config: z.input<typeof Knowledge.Config> = {}) {
     super(ctx, 'knowledge')
     this.home = ctx
   }
@@ -318,6 +341,16 @@ export class Knowledge extends Service {
     return base
   }
 
+  embeddingBillingMode(providerId: string): BillingMode | undefined {
+    if (!providerId) return
+    try {
+      return this.home.llm.billingMode(providerId)
+    } catch (error) {
+      if (error instanceof MushinError && error.code === 'not_found') return
+      throw error
+    }
+  }
+
   /** Bases with their document, chunk and candidate counts, for the list page. */
   async summaries() {
     const bases = await this.list()
@@ -328,6 +361,7 @@ export class Knowledge extends Service {
       const index = await this.index(base.id)
       return {
         ...base,
+        embeddingBillingMode: this.embeddingBillingMode(base.provider),
         docs: own.length,
         chunks: index.size,
         embedded: base.dimension ? index.embedded : 0,
@@ -338,7 +372,10 @@ export class Knowledge extends Service {
   }
 
   /** Embeds a probe text to learn the model's vector length; fails with a readable error. */
-  private async probe(provider: string, model: string) {
+  private async probe(name: string, provider: string, model: string) {
+    const mode = this.embeddingBillingMode(provider)
+    this.logger.info('knowledge base "%s" embedding billing: %s', name, mode ?? 'unknown')
+    if (mode === 'api') this.logger.warn('Knowledge base "%s" incurs separate API embedding charges', name)
     try {
       const result = await this.home.llm.embed({ provider, model, texts: ['test'], signal: AbortSignal.timeout(30_000) })
       if (!result.dimension) throw new Error('the model returned an empty vector')
@@ -352,7 +389,7 @@ export class Knowledge extends Service {
     const provider = input.provider ?? ''
     const model = provider ? input.model?.trim() ?? '' : ''
     if (provider && !model) throw new MushinError('invalid_input', 'Choose an embedding model, or no provider for keyword search only')
-    const dimension = provider ? await this.probe(provider, model) : 0
+    const dimension = provider ? await this.probe(input.name, provider, model) : 0
     const now = Date.now()
     const base: KnowledgeBase = {
       id: randomId(6),
@@ -400,7 +437,7 @@ export class Knowledge extends Service {
       next.provider = provider
       next.model = model
       // Old vectors do not fit the new model: searches use keywords until the base is embedded again.
-      next.dimension = provider ? await this.probe(provider, model) : 0
+      next.dimension = provider ? await this.probe(next.name, provider, model) : 0
     }
     await this.db.upsert('knowledge_base', [next])
     this.indexes.delete(id)
@@ -774,23 +811,40 @@ export class Knowledge extends Service {
    * Searches bases (every one when none are given) by keywords and, where the base has an
    * embedding model, by meaning. A failing embedding model falls back to keywords with a warning.
    */
-  async search(input: { bases?: string[]; query: string; topK?: number; minScore?: number; signal?: AbortSignal }): Promise<KnowledgeSearch> {
+  async search(input: KnowledgeSearchInput): Promise<KnowledgeSearch> {
     const all = await this.list()
-    const bases = input.bases?.length ? input.bases.map((id) => {
+    const resolved = input.bases?.length ? input.bases.map((id) => {
       const found = all.find((base) => base.id === id || base.name === id)
       if (!found) throw new MushinError('not_found', `Knowledge base "${id}" not found`)
       return found
     }) : all
+    const bases = [...new Map(resolved.map((base) => [base.id, base])).values()]
     const query = input.query.trim()
     const warnings: string[] = []
-    if (!query || !bases.length) return { hits: [], semantic: false, warnings }
+    const modes = new Set<BillingMode>()
+    if (!query || !bases.length) return { hits: [], semantic: false, warnings, embeddingBillingModes: [] }
+    const billing = input.billing
+    const subscriptionOnly = billing?.subscriptionOnly ?? (billing?.chatBillingMode !== undefined
+      ? billing.chatBillingMode === 'subscription'
+      : this.home.llm.isSubscriptionOnly(billing?.chatProvider))
+    const policy = billing?.apiEmbeddingPolicy ?? this.config.apiEmbeddingPolicy ?? 'warn'
     const vectors = new Map<string, Float32Array | undefined>()
     let semantic = false
     const hits: KnowledgeHit[] = []
     const docTitles = new Map<string, string>()
     for (const base of bases) {
       let vector: Float32Array | undefined
-      if (base.provider && base.model && base.dimension) {
+      const mode = this.embeddingBillingMode(base.provider)
+      if (mode) modes.add(mode)
+      const canEmbed = Boolean(base.provider && base.model && base.dimension)
+      const paid = canEmbed && subscriptionOnly && mode === 'api'
+      if (paid) {
+        const action = policy === 'block' ? 'blocked paid API embeddings and searched by keywords only (BM25)' : 'using paid API embeddings with separate charges'
+        const warning = `${base.name}: chat is subscription-only, ${action}. Switch to a local embedding model to avoid API charges.`
+        warnings.push(warning)
+        this.logger.warn(warning)
+      }
+      if (canEmbed && !(paid && policy === 'block')) {
         const key = `${base.provider}|${base.model}`
         if (!vectors.has(key)) {
           try {
@@ -813,7 +867,7 @@ export class Knowledge extends Service {
     }
     const topK = input.topK ?? Math.max(...bases.map((base) => base.topK))
     hits.sort((a, b) => b.fused - a.fused || b.score - a.score)
-    return { hits: hits.slice(0, topK), semantic, warnings }
+    return { hits: hits.slice(0, topK), semantic, warnings, embeddingBillingModes: [...modes] }
   }
 
   /** Chunks and links between similar ones, for the similarity map. */
@@ -1227,8 +1281,12 @@ export class Knowledge extends Service {
         bases: z.array(z.string()).optional().describe('Base ids or names'),
         topK: z.number().int().min(1).max(20).optional(),
         minScore: z.number().min(0).max(1).optional(),
+        chatProvider: z.string().optional(),
+        subscriptionOnly: z.boolean().optional(),
+        apiEmbeddingPolicy: embeddingPolicy.optional(),
       }),
-      handler: (input) => this.search(input),
+      handler: ({ chatProvider, subscriptionOnly, apiEmbeddingPolicy, ...input }) =>
+        this.search({ ...input, billing: { chatProvider, subscriptionOnly, apiEmbeddingPolicy } }),
     })
 
     yield actions.define({

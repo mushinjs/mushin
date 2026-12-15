@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { seg, z } from '@mushinjs/core'
+import { ProviderError } from '@mushinjs/plugin-providers'
 import { builtinNodes, type ChatContextEntry, compile, type FlowDocument, type FlowSession, type NodeType, runFlow } from '../src'
 
 const types = new Map<string, NodeType>(builtinNodes.map((type) => [type.type, type]))
@@ -67,6 +68,50 @@ async function ask(options: { config?: Record<string, unknown>; text?: string; i
 }
 
 describe('images in ai.chat', () => {
+  it.each([true, false])('preserves the original failure when the provider peer is missing (aborted = %s)', async (aborted) => {
+    const load = vi.fn(() => { throw new Error('Missing optional peer') })
+    vi.doMock('@mushinjs/plugin-providers', load)
+    const timeout = aborted ? vi.spyOn(AbortSignal, 'timeout').mockReturnValue(AbortSignal.abort()) : undefined
+    try {
+      const message = 'This model does not support image input'
+      const llm = fakeLlm([new Error(message)])
+      const step = await ask({ llm, images: [PNG] })
+      expect(step).toMatchObject({ exec: 'error', outputs: { error: message } })
+      expect(load).toHaveBeenCalledTimes(aborted ? 0 : 1)
+      expect(llm.requests).toHaveLength(1)
+    } finally {
+      timeout?.mockRestore()
+      vi.doUnmock('@mushinjs/plugin-providers')
+    }
+  })
+
+  it.each([
+    ['quota_exhausted', undefined],
+    ['authorization_required', undefined],
+    ['account_ineligible', undefined],
+    ['temporarily_unavailable', undefined],
+    ['protocol_error', undefined],
+    ['unsupported_capability', 'tools'],
+    ['unsupported_capability', 'reasoning.effort'],
+    ['unsupported_capability', 'temperature'],
+    ['unsupported_capability', 'max_tokens'],
+  ] as const)('does not repeat a request after %s (%s)', async (code, param) => {
+    const message = 'This model does not support image input'
+    const llm = fakeLlm([new ProviderError({ code, param, message })])
+    const step = await ask({ llm, images: [PNG] })
+    expect(step).toMatchObject({ exec: 'error', outputs: { error: message } })
+    expect(llm.requests).toHaveLength(1)
+  })
+
+  it('retries a structured vision rejection without images and keeps the caller', async () => {
+    const llm = fakeLlm([new ProviderError({ code: 'unsupported_capability', param: 'input_image', message: 'Unsupported' }), { text: 'ok' }])
+    const step = await ask({ llm, images: [PNG] })
+    expect(llm.requests).toHaveLength(2)
+    for (const request of llm.requests) expect(request.caller).toMatchObject({ source: 'flow', userId: '42' })
+    expect(typeof llm.requests[1].messages.at(-1).content).toBe('string')
+    expect(step.outputs?.reply).toBe('ok')
+  })
+
   it('sends the images of the message with its text', async () => {
     const llm = fakeLlm([{ text: '种对了' }])
     const step = await ask({ llm, images: [PNG] })

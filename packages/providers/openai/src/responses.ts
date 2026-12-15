@@ -1,5 +1,6 @@
-import type OpenAI from 'openai'
-import type { ChatRequest, ChatResponse, FinishReason, LlmMessage, StreamEvent, ToolCall } from '@mushinjs/plugin-providers'
+import OpenAI from 'openai'
+import { classifyProviderError, ProviderError } from '@mushinjs/plugin-providers'
+import type { BillingMode, ChatRequest, ChatResponse, FinishReason, LlmMessage, StreamEvent, ToolCall } from '@mushinjs/plugin-providers'
 
 /** The `raw` type of an assistant turn from the Responses API: its output items, replayed as they came. */
 export const RESPONSES_RAW = 'openai-responses'
@@ -88,18 +89,49 @@ export async function responsesChat(sdk: OpenAI, request: ChatRequest): Promise<
   return fromResponse(await sdk.responses.create(responsesParams(request), { signal: request.signal }))
 }
 
-export async function* responsesStream(sdk: OpenAI, request: ChatRequest): AsyncIterable<StreamEvent> {
-  const stream = await sdk.responses.create({ ...responsesParams(request), stream: true }, { signal: request.signal })
-  for await (const event of stream) {
-    if (event.type === 'response.output_text.delta') yield { type: 'delta', text: event.delta }
-    else if (event.type === 'response.completed' || event.type === 'response.incomplete') {
-      yield { type: 'done', response: fromResponse(event.response) }
-      return
-    } else if (event.type === 'response.failed') {
-      throw new Error(event.response.error?.message ?? 'The response failed')
-    } else if (event.type === 'error') {
-      throw new Error(event.message)
+function responseFailure(error: { message: string; code?: string | null; param?: string | null; requestID?: string | null } | null | undefined, billingMode?: BillingMode) {
+  return classifyProviderError(error, { billingMode }) ?? new ProviderError({
+    code: 'protocol_error', billingMode, message: error?.message ?? 'The response failed',
+    upstreamCode: error?.code ?? undefined, param: error?.param ?? undefined,
+    requestId: error?.requestID ?? undefined, cause: error,
+  })
+}
+
+function throwIfAborted(signal?: AbortSignal) {
+  if (!signal?.aborted) return
+  throw signal.reason instanceof Error ? signal.reason : Object.assign(new Error('The operation was aborted'), { name: 'AbortError' })
+}
+
+export async function* responsesStream(sdk: OpenAI, request: ChatRequest, billingMode?: BillingMode): AsyncIterable<StreamEvent> {
+  throwIfAborted(request.signal)
+  try {
+    const stream = await sdk.responses.create({ ...responsesParams(request), stream: true }, { signal: request.signal })
+    for await (const event of stream) {
+      throwIfAborted(request.signal)
+      if (typeof event?.type !== 'string') throw new ProviderError({ code: 'protocol_error', message: 'Malformed response event' })
+      if (event.type === 'response.output_text.delta') {
+        if (typeof event.delta !== 'string') throw new ProviderError({ code: 'protocol_error', message: 'Malformed response delta' })
+        yield { type: 'delta', text: event.delta }
+      } else if (event.type === 'response.completed' || event.type === 'response.incomplete') {
+        if (!Array.isArray(event.response?.output)) throw new ProviderError({ code: 'protocol_error', message: 'Malformed response result' })
+        yield { type: 'done', response: fromResponse(event.response) }
+        return
+      } else if (event.type === 'response.failed') {
+        throw responseFailure(event.response?.error, billingMode)
+      } else if (event.type === 'error') {
+        throw responseFailure(event, billingMode)
+      }
     }
+  } catch (error) {
+    throwIfAborted(request.signal)
+    if (error instanceof OpenAI.APIUserAbortError) throw error
+    // The SDK throws named SSE error events itself, before yielding their payload.
+    if (error instanceof OpenAI.APIError && !(error instanceof OpenAI.APIConnectionError) && error.status === undefined) {
+      throw responseFailure(error, billingMode)
+    }
+    throw classifyProviderError(error, { billingMode }) ?? error
   }
-  throw new Error('The response stream ended without a result')
+  // The SDK may end iteration silently when the caller cancels a stream.
+  throwIfAborted(request.signal)
+  throw new ProviderError({ code: 'protocol_error', billingMode, message: 'The response stream ended without a result' })
 }
