@@ -17,10 +17,15 @@ describe('demo provider', () => {
     const client = new DemoClient({ latency: 0 })
     expect((await client.chat({ model: 'demo-chat', messages: [{ role: 'user', content: 'Reply with OK.' }] })).text).toBe('OK')
     let streamed = ''
+    let done = false
     for await (const event of client.stream({ model: 'demo-chat', messages: [{ role: 'user', content: 'stream me' }] })) {
       if (event.type === 'delta') streamed += event.text
-      else expect(event.response.text).toBe(streamed)
+      else if (event.type === 'done') {
+        done = true
+        expect(event.response.text).toBe(streamed)
+      }
     }
+    expect(done).toBe(true)
     expect(streamed).toContain('stream me')
   })
 

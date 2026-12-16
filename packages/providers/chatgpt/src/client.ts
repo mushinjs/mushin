@@ -4,34 +4,13 @@ import type { ChatRequest, ChatResponse, ProviderClient, ProviderErrorCode, Stre
 import type { AuthorizedSession, ChatGptAuth } from './auth'
 import type { ModelCatalog } from './models'
 import { failure } from './redact'
+import { MUSHIN_TOOL_NAMESPACE, packTools, RAW, toInput, type ToolNamespaceMap, unpackToolCall } from './tools'
 
-const RAW = 'openai-responses'
-
-function payload(request: ChatRequest, effort?: string) {
-  const system: string[] = []
-  const input: unknown[] = []
-  for (const message of request.messages) {
-    switch (message.role) {
-      case 'system':
-        system.push(message.content)
-        break
-      case 'user':
-        input.push({
-          role: 'user',
-          content: typeof message.content === 'string' ? message.content : message.content.map((part) =>
-            part.type === 'text' ? { type: 'input_text', text: part.text } : { type: 'input_image', image_url: part.url, detail: 'auto' }),
-        })
-        break
-      case 'assistant':
-        if (message.raw?.type === RAW && Array.isArray(message.raw.content) && message.raw.content.length) {
-          input.push(...message.raw.content)
-        } else if (message.content) input.push({ role: 'assistant', content: message.content })
-        break
-    }
-  }
+function payload(request: ChatRequest, effort: string | undefined, packed: ReturnType<typeof packTools>) {
   // Construct from scratch. Even LlmService.test() supplies unsupported generation options.
   return {
-    model: request.model, ...(system.length && { instructions: system.join('\n\n') }), input,
+    model: request.model, ...toInput(request.messages, packed),
+    ...(packed.tools.length && { tools: packed.tools }),
     ...(effort && { reasoning: { effort } }), include: ['reasoning.encrypted_content'], store: false, stream: true,
   }
 }
@@ -57,12 +36,12 @@ async function rejectUpstream(auth: ChatGptAuth, authorized: AuthorizedSession, 
   const outer = fields(body)
   const detail = fields(outer.error ?? body)
   const upstreamCode = text(detail.code) ?? text(outer.error) ?? text(detail.type)
-  const status = response.ok ? undefined : response.status
+  const status = response.ok ? (typeof detail.status === 'number' ? detail.status : undefined) : response.status
   const message = text(detail.message) ?? upstreamCode ?? `ChatGPT request failed (HTTP ${response.status})`
   const { accessToken, refreshToken, idToken } = authorized.session
   const error = failure(classify(upstreamCode ?? '', status, message), message, {
-    status, upstreamCode, param: text(detail.param),
-    requestId: response.headers.get('x-request-id') ?? text(detail.request_id),
+    status, upstreamCode, param: text(detail.param) ?? text(outer.param),
+    requestId: response.headers.get('x-request-id') ?? text(detail.request_id) ?? text(outer.request_id),
   }, [accessToken, refreshToken, idToken])
   const reset = detail.reset_at ?? detail.resets_at
   const quotaResetAt = typeof reset === 'number' ? (reset < 1e12 ? reset * 1000 : reset) : undefined
@@ -143,7 +122,82 @@ const completed = z.object({
   status: z.literal('completed').optional(),
 })
 
-function result(response: Response, value: unknown, deltas: string): ChatResponse {
+const functionCall = z.object({
+  id: z.string().optional(),
+  call_id: z.string().min(1),
+  namespace: z.literal(MUSHIN_TOOL_NAMESPACE).nullish(),
+  name: z.string().min(1),
+  arguments: z.string().nullish(),
+})
+const partialCall = functionCall.partial()
+type PendingCall = z.infer<typeof partialCall> & { index?: number }
+
+/** Some streams identify argument chunks by item ID, others only by output position. */
+class StreamCalls {
+  private readonly calls: PendingCall[] = []
+
+  constructor(private readonly response: Response) {}
+
+  private find(id?: string, index?: number, callId?: string) {
+    const match = this.calls.find((call) => (id && call.id === id) || (callId && call.call_id === callId))
+    if (match || index === undefined) return match
+    // Use position only when it doesn't contradict explicit identifiers.
+    return this.calls.find((call) => call.index === index
+      && (!id || !call.id || id === call.id)
+      && (!callId || !call.call_id || callId === call.call_id))
+  }
+
+  update(type: string, event: Record<string, unknown>) {
+    const index = typeof event.output_index === 'number' ? event.output_index : undefined
+    if (type === 'response.output_item.added' || type === 'response.output_item.done') {
+      const item = fields(event.item)
+      if (item.type !== 'function_call') return
+      const parsed = partialCall.safeParse(item)
+      if (!parsed.success) throw malformed(this.response, 'Malformed ChatGPT function call')
+      const call = parsed.data
+      const previous = this.find(call.id, index, call.call_id)
+      if (previous) {
+        Object.assign(previous, call, { index: index ?? previous.index, arguments: call.arguments || previous.arguments })
+      } else this.calls.push({ ...call, index })
+    } else if (type === 'response.function_call_arguments.delta' || type === 'response.function_call_arguments.done') {
+      const id = text(event.item_id)
+      const call = this.find(id, index)
+      if (!call) return
+      // A chunk can be the first event to carry both identifiers.
+      call.id ??= id
+      call.index ??= index
+      if (type === 'response.function_call_arguments.delta') {
+        if (typeof event.delta !== 'string') throw malformed(this.response)
+        call.arguments = (call.arguments ?? '') + event.delta
+      } else {
+        if (typeof event.arguments !== 'string') throw malformed(this.response)
+        call.arguments = event.arguments
+      }
+    }
+  }
+
+  unpack(output: Record<string, unknown>[], map: ToolNamespaceMap) {
+    const final = output.flatMap((item, index) => {
+      if (item.type !== 'function_call') return []
+      const tracked = this.find(text(item.id), index, text(item.call_id))
+      const args = item.arguments == null || item.arguments === '' ? tracked?.arguments : item.arguments
+      return [{ ...tracked, ...item, arguments: args }]
+    })
+    const toolCalls = (final.length ? final : this.calls).map((item) => {
+      const parsed = functionCall.safeParse(item)
+      if (!parsed.success) throw malformed(this.response, 'Malformed ChatGPT function call')
+      return unpackToolCall(parsed.data, map)
+    })
+    // Nonempty raw turns are replayed verbatim, so they must include calls recovered only from SSE.
+    if (output.length && !final.length && toolCalls.length) {
+      const recovered = toInput([{ role: 'assistant', content: '', toolCalls }], map)
+      return { toolCalls, content: [...output, ...recovered.input] }
+    }
+    return { toolCalls, content: output }
+  }
+}
+
+function result(response: Response, value: unknown, deltas: string, calls: StreamCalls, map: ToolNamespaceMap): ChatResponse {
   const parsed = completed.safeParse(value)
   if (!parsed.success) throw malformed(response, 'Malformed ChatGPT response result')
   const { output, usage } = parsed.data
@@ -152,10 +206,11 @@ function result(response: Response, value: unknown, deltas: string): ChatRespons
     if (item.type !== 'message' || !Array.isArray(item.content)) continue
     for (const part of item.content) if (fields(part).type === 'output_text') final += text(fields(part).text) ?? ''
   }
+  const { toolCalls, content } = calls.unpack(output ?? [], map)
   return {
-    text: final || deltas, toolCalls: [], finishReason: 'stop',
+    text: final || deltas, toolCalls, finishReason: toolCalls.length ? 'tool_calls' : 'stop',
     ...(usage && { usage: { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens } }),
-    ...(output?.length && { raw: { type: RAW, content: output } }),
+    ...(content.length && { raw: { type: RAW, content } }),
   }
 }
 
@@ -170,7 +225,9 @@ export class ChatGptClient implements ProviderClient {
     request.signal?.throwIfAborted()
     const authorized = await this.auth.ensureFreshSession(this.accountId)
     const effort = request.effort && this.catalog.reasoningEffort(authorized.accountId, request.model, request.effort)
-    const response = await requestApi(this.auth, authorized, '/responses', request.signal, payload(request, effort))
+    const packed = packTools(request.tools)
+    const response = await requestApi(this.auth, authorized, '/responses', request.signal, payload(request, effort, packed))
+    const calls = new StreamCalls(response)
     let deltas = ''
     try {
       for await (const { type, event } of events(response)) {
@@ -179,8 +236,11 @@ export class ChatGptClient implements ProviderClient {
           if (typeof event.delta !== 'string') throw malformed(response)
           deltas += event.delta
           yield { type: 'delta', text: event.delta }
+        } else if (type === 'response.reasoning_summary_text.delta' || type === 'response.reasoning_text.delta') {
+          if (typeof event.delta !== 'string') throw malformed(response)
+          yield { type: 'reasoning', text: event.delta }
         } else if (type === 'response.completed') {
-          const answer = result(response, event.response, deltas)
+          const answer = result(response, event.response, deltas, calls, packed)
           if (request.effort && !effort) answer.effortIgnored = true
           await this.auth.clearQuota(authorized)
           yield { type: 'done', response: answer }
@@ -189,7 +249,7 @@ export class ChatGptClient implements ProviderClient {
           await rejectUpstream(this.auth, authorized, response, event.response ?? event)
         } else if (type === 'response.incomplete') {
           throw malformed(response, 'ChatGPT returned an incomplete response')
-        }
+        } else calls.update(type, event)
       }
     } catch (error) {
       request.signal?.throwIfAborted()

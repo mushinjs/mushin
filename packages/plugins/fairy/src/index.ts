@@ -1,7 +1,10 @@
 import {
   type ActionInfo, Context, field, fromToolName, MushinError, randomId, segmentsToText, Service, toToolName, z,
 } from '@mushinjs/core'
-import { type Effort, EFFORTS, type LlmMessage, type LlmResult, type ToolCall, type ToolDefinition } from '@mushinjs/plugin-providers'
+import {
+  type BillingMode, type Effort, EFFORTS, type LlmMessage, type LlmResult, ProviderError, type ProviderErrorCode,
+  SUBSCRIPTION_HARD_STOP_CODES, type ToolCall, type ToolDefinition,
+} from '@mushinjs/plugin-providers'
 import type {} from '@mushinjs/plugin-storage'
 import { contextNote, type SceneInfo, skillBlock, steerNote, SYSTEM_PROMPT, type TurnContext } from './prompt'
 import {
@@ -32,6 +35,17 @@ declare module '@mushinjs/core' {
   }
 }
 
+export interface FairyErrorDetail {
+  providerCode?: ProviderErrorCode
+  billingMode?: BillingMode
+  provider?: string
+  upstreamCode?: string
+  param?: string
+  status?: number
+  requestId?: string
+  retryable?: boolean
+}
+
 /**
  * `parent` and `call` are set on the events of a helper's conversation: the conversation that handed it the
  * task, and the id of that conversation's fairy__delegate call.
@@ -39,6 +53,7 @@ declare module '@mushinjs/core' {
 export type FairyEvent = { session: string; parent?: string; call?: string } & (
   | { type: 'start' }
   | { type: 'delta'; text: string }
+  | { type: 'reasoning'; text: string }
   | { type: 'tool-call'; id: string; action: string; input: unknown; risk: string }
   | { type: 'confirm'; id: string; action: string; input: unknown }
   /** An approval Fairy waited on was given: by the user, or by switching to a mode that does not ask for it. */
@@ -48,7 +63,7 @@ export type FairyEvent = { session: string; parent?: string; call?: string } & (
   /** Something the user should know about a turn that still goes on; `effort_ignored`: the model ran without the picked effort. */
   | { type: 'notice'; code: 'effort_ignored' }
   /** `code` is `max_steps` when the turn ran out of tool rounds, so the dashboard can offer to go on. */
-  | { type: 'error'; error: string; code?: 'max_steps' }
+  | { type: 'error'; error: string; code?: 'max_steps'; detail?: FairyErrorDetail }
   /** The user wrote while the turn runs; Fairy reads it before its next step. */
   | { type: 'queued'; id: string; text: string }
   /** Messages written during the turn that Fairy (or a helper) has now read. */
@@ -256,6 +271,34 @@ function newRunning(approvals: { mode: ApprovalMode } = { mode: 'default' }): Ru
 class StepLimit extends Error {
   constructor(steps: number) {
     super(`Stopped after ${steps} tool rounds; send another message to continue`)
+  }
+}
+
+function errorDetail(error: unknown): FairyErrorDetail | undefined {
+  if (!(error instanceof ProviderError)) return
+  const { code, billingMode, provider, upstreamCode, param, status, requestId, retryable } = error
+  return {
+    providerCode: code, retryable,
+    ...(billingMode !== undefined && { billingMode }),
+    ...(provider !== undefined && { provider }),
+    ...(upstreamCode !== undefined && { upstreamCode }),
+    ...(param !== undefined && { param }),
+    ...(status !== undefined && { status }),
+    ...(requestId !== undefined && { requestId }),
+  }
+}
+
+function isSubscriptionHardStop(error: unknown): error is ProviderError {
+  return error instanceof ProviderError && error.billingMode === 'subscription' && SUBSCRIPTION_HARD_STOP_CODES.has(error.code)
+}
+
+function turnError(session: string, error: unknown, aborted: boolean): Extract<FairyEvent, { type: 'error' }> {
+  if (aborted) return { session, type: 'error', error: 'Stopped' }
+  const detail = errorDetail(error)
+  return {
+    session, type: 'error', error: error instanceof Error ? error.message : String(error),
+    ...(error instanceof StepLimit && { code: 'max_steps' }),
+    ...(detail && { detail }),
   }
 }
 
@@ -1017,8 +1060,7 @@ export class Fairy extends Service {
       while (running.queue.length && !running.abort.signal.aborted) final = await this.loop(session, running, options)
       this.emit({ session: session.id, type: 'done', text: final?.text ?? '', usage: running.usage })
     } catch (error) {
-      const message = running.abort.signal.aborted ? 'Stopped' : error instanceof Error ? error.message : String(error)
-      this.emit({ session: session.id, type: 'error', error: message, ...(error instanceof StepLimit && !running.abort.signal.aborted ? { code: 'max_steps' as const } : {}) })
+      this.emit(turnError(session.id, error, running.abort.signal.aborted))
     } finally {
       // What the user wrote after a stop or failure stays in the conversation for the next turn.
       this.deliver(session, running)
@@ -1048,7 +1090,7 @@ export class Fairy extends Service {
         tools: session.tools.map((tool) => ({ ...tool, parameters: portableSchema(tool.parameters) })),
         signal: running.abort.signal,
       })) {
-        if (event.type === 'delta') this.emit({ session: session.id, type: 'delta', text: event.text })
+        if (event.type === 'delta' || event.type === 'reasoning') this.emit({ session: session.id, type: event.type, text: event.text })
         else if (event.type === 'result') result = event.result
       }
       if (!result) throw new Error('The provider returned no result')
@@ -1123,7 +1165,9 @@ export class Fairy extends Service {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         this.emit({ session: session.id, type: 'tool-result', id: call.id, ok: false, error: message })
-        return reply(`Error: ${message}`, true)
+        reply(`Error: ${message}`, true)
+        if (isSubscriptionHardStop(error)) throw error
+        return
       }
       this.emit({ session: session.id, type: 'tool-result', id: call.id, ok: report.status !== 'failed', result: report, ...(report.status === 'failed' ? { error: report.summary } : {}) })
       return reply(truncate(JSON.stringify(report)), report.status === 'failed')
@@ -1241,14 +1285,16 @@ export class Fairy extends Service {
     await this.save(child)
     this.emit({ session: child.id, type: 'start' })
     let report: TaskReport
+    let hardStop: ProviderError | undefined
     try {
       const final = await this.loop(child, running, { provider: options.provider, model: options.model, effort: options.effort })
       report = running.report ?? { status: 'done', summary: final?.text || 'The helper finished without a report.' }
       this.emit({ session: child.id, type: 'done', text: report.summary, usage: running.usage })
     } catch (error) {
-      const message = running.abort.signal.aborted ? 'Stopped' : error instanceof Error ? error.message : String(error)
-      report = running.report ?? { status: 'failed', summary: message }
-      this.emit({ session: child.id, type: 'error', error: message, ...(error instanceof StepLimit && !running.abort.signal.aborted ? { code: 'max_steps' as const } : {}) })
+      const event = turnError(child.id, error, running.abort.signal.aborted)
+      report = running.report ?? { status: 'failed', summary: event.error }
+      this.emit(event)
+      if (!running.abort.signal.aborted && isSubscriptionHardStop(error)) hardStop = error
     } finally {
       // The conversation that started the helper has the same messages and reads them next.
       running.queue.length = 0
@@ -1261,6 +1307,7 @@ export class Fairy extends Service {
       await this.save(child)
     }
     if (parentRunning.abort.signal.aborted) throw new Error('Stopped')
+    if (hardStop) throw hardStop
     return { task: child.id, role: role.id, ...report }
   }
 

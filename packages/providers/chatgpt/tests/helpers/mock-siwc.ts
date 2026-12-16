@@ -12,6 +12,8 @@ export interface MockFailure {
   reset_at?: number
 }
 
+export type MockEvent = { type: string } & Record<string, unknown>
+
 export interface MockScenario {
   subject: string
   email: string
@@ -30,6 +32,8 @@ export interface MockScenario {
   modelError?: MockFailure
   stream: 'completed' | 'incomplete' | 'eof' | 'disconnect' | 'failed' | 'error' | 'malformed'
   responseError?: MockFailure
+  /** Return SSE frames or an HTTP failure for a zero-based request index. Omit to use the default stream. */
+  responseHandler?: (request: Record<string, unknown>, index: number) => MockEvent[] | MockFailure | undefined
   contentType: boolean
 }
 
@@ -192,12 +196,19 @@ export async function startMockSiwc(overrides: Partial<MockScenario> = {}) {
     }
     if (req.method !== 'POST' || url.pathname !== '/v1/responses') return send(res, 404, {})
     calls.authorization.push(authorization)
-    calls.responses.push(JSON.parse(await body(req)))
+    const request: Record<string, unknown> = JSON.parse(await body(req))
+    calls.responses.push(request)
+    const scripted = scenario.responseHandler?.(request, calls.responses.length - 1)
+    if (scripted && !Array.isArray(scripted)) return send(res, scripted.status, { error: scripted })
     const { stream, responseError: error } = scenario
-    if (error && stream !== 'failed' && stream !== 'error') return send(res, error.status, { error })
+    if (!scripted && error && stream !== 'failed' && stream !== 'error') return send(res, error.status, { error })
     if (scenario.contentType) res.setHeader('Content-Type', 'text/event-stream')
     res.write(': heartbeat\r\n\r\n')
     const frame = (type: string, event: object) => `event: ${type}\r\ndata: ${JSON.stringify({ type, ...event })}\r\n\r\n`
+    if (scripted) {
+      for (const { type, ...event } of scripted) res.write(frame(type, event))
+      return res.end()
+    }
     for (const delta of ['Hello ', '世界']) {
       const bytes = Buffer.from(frame('response.output_text.delta', { delta }))
       res.write(bytes.subarray(0, -7))

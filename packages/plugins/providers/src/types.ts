@@ -139,6 +139,7 @@ export interface ChatResponse {
 
 export type StreamEvent =
   | { type: 'delta'; text: string }
+  | { type: 'reasoning'; text: string }
   | { type: 'done'; response: ChatResponse }
 
 export interface EmbedRequest {

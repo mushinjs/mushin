@@ -11,6 +11,10 @@ export { ChatGptClient } from './client'
 export { type ChatGptModel, ModelCatalog, parseModels } from './models'
 export { redactSecrets } from './redact'
 export { type ChatGptAccountSummary, ChatGptStore } from './store'
+export {
+  MAX_TOOL_NAME_LENGTH, MUSHIN_TOOL_NAMESPACE, MUSHIN_TOOL_NAMESPACE_DESCRIPTION, packTools,
+  type ToolNamespaceMap, unpackToolCall, UNSUPPORTED_HOSTED_TOOL_TYPES,
+} from './tools'
 
 export const name = 'provider-chatgpt'
 export const inject = ['llm', 'storage', 'actions']

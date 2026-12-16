@@ -177,11 +177,15 @@ export interface AuthorizedSession {
 }
 
 function signInRequired(details?: ProviderError) {
-  return failure('authorization_required', 'Sign in to ChatGPT again to use this account.', details)
+  return failure('authorization_required', 'Sign in to ChatGPT again to use this account.', {
+    ...details, upstreamCode: details?.upstreamCode ?? 'reauth_required',
+  })
 }
 
 function planUsageDisabled() {
-  return failure('authorization_required', 'ChatGPT plan usage is disabled. Enable it at https://chatgpt.com/settings/usage and sign in again.')
+  return failure('authorization_required', 'ChatGPT plan usage is disabled. Enable it at https://chatgpt.com/settings/usage and sign in again.', {
+    upstreamCode: 'plan_usage_disabled',
+  })
 }
 
 export class ChatGptAuth {

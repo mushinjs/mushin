@@ -549,9 +549,12 @@ export class LlmService extends Service {
     const fairy = caller?.source === 'fairy'
     const deniedBot = !fairy && scope.allowedBotIds.length > 0 && (!caller?.botId || !scope.allowedBotIds.includes(caller.botId))
     const deniedUser = scope.allowedUserIds.length > 0 && (!caller?.userId || !scope.allowedUserIds.includes(caller.userId))
-    if ((fairy && !scope.allowFairy) || deniedBot || deniedUser) {
+    const deniedFairy = fairy && !scope.allowFairy
+    if (deniedFairy || deniedBot || deniedUser) {
       throw new ProviderError({
         code: 'authorization_required', provider: record.id, billingMode,
+        upstreamCode: 'access_scope_denied',
+        param: deniedFairy ? 'accessScope.allowFairy' : deniedBot ? 'accessScope.allowedBotIds' : 'accessScope.allowedUserIds',
         message: `Provider "${record.name}" does not allow this caller`,
       })
     }
@@ -639,7 +642,7 @@ export class LlmService extends Service {
     }
   }
 
-  /** Streams text deltas, then yields the final result. Falls back to `chat` for clients without streaming. */
+  /** Streams text and reasoning deltas, then yields the final result. Uses `chat` for clients without streaming. */
   async *stream(options: LlmChatOptions): AsyncGenerator<StreamEvent | { type: 'result'; result: LlmResult }> {
     const targets = this.targets(options)
     const { caller, ...params } = options
@@ -663,10 +666,12 @@ export class LlmService extends Service {
           return
         }
         for await (const event of client.stream(request)) {
-          if (event.type === 'delta') {
+          if (event.type === 'delta' || event.type === 'reasoning') {
             streamed = true
             yield event
-          } else yield { type: 'result', result: this.result(record, model, start, event.response, request) }
+          } else if (event.type === 'done') {
+            yield { type: 'result', result: this.result(record, model, start, event.response, request) }
+          }
         }
         return
       } catch (error) {

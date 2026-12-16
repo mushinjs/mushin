@@ -802,6 +802,143 @@ describe('Responses over native fetch', () => {
   })
 })
 
+describe('SIWC reasoning and tool calls', () => {
+  it('streams reasoning separately, restores wire names and replays the complete raw turn', async () => {
+    const client = new plugin.ChatGptService(ctx, mock).client(await login())
+    const name = 'mcp__docs__' + 'search'.repeat(12)
+    const tool = { name, description: 'Search', parameters: { type: 'object' } }
+    const hosted = { type: 'web_search', ...tool, name: 'hosted' }
+    const wire = plugin.packTools([tool]).toWireName(name)
+    const item = { type: 'function_call', id: 'fc1', call_id: 'c1', namespace: 'mushin', name: wire }
+    const args = '{"query":"docs"}'
+    const output = [
+      { type: 'reasoning', id: 'r1', summary: [], encrypted_content: 'opaque' },
+      { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Searching.' }] },
+      { ...item, arguments: args, status: 'completed' },
+    ]
+    mock.scenario.responseHandler = () => [
+      { type: 'response.reasoning_summary_text.delta', delta: 'Summary' },
+      { type: 'response.reasoning_text.delta', delta: 'Reasoning' },
+      { type: 'response.output_text.delta', delta: 'Searching' },
+      { type: 'response.output_item.added', output_index: 2, item: { ...item, arguments: '' } },
+      { type: 'response.function_call_arguments.delta', item_id: 'fc1', delta: '{"query":' },
+      { type: 'response.function_call_arguments.delta', output_index: 2, delta: '"docs"}' },
+      { type: 'response.function_call_arguments.done', item_id: 'fc1', arguments: args },
+      { type: 'response.output_item.done', output_index: 2, item: output[2] },
+      { type: 'response.completed', response: { output } },
+    ]
+    const events = []
+    for await (const event of client.stream({ ...prompt, tools: [tool, hosted], temperature: 0.5, maxTokens: 100 })) events.push(event)
+    const answer = {
+      text: 'Searching.', finishReason: 'tool_calls', toolCalls: [{ id: 'c1', name, arguments: args }],
+      raw: { type: 'openai-responses', content: output },
+    }
+    expect(events).toEqual([
+      { type: 'reasoning', text: 'Summary' }, { type: 'reasoning', text: 'Reasoning' },
+      { type: 'delta', text: 'Searching' }, { type: 'done', response: answer },
+    ])
+    expect(mock.calls.responses[0]).toEqual({
+      model: prompt.model, input: prompt.messages, tools: plugin.packTools([tool]).tools,
+      include: ['reasoning.encrypted_content'], store: false, stream: true,
+    })
+    mock.scenario.responseHandler = undefined
+    await client.chat({ ...prompt, tools: [hosted], messages: [
+      { role: 'assistant', content: answer.text, raw: answer.raw, toolCalls: answer.toolCalls },
+      { role: 'tool', toolCallId: 'c1', content: 'found' },
+      { role: 'assistant', content: 'Again', toolCalls: [{ id: 'c2', name, arguments: '' }] },
+      { role: 'tool', toolCallId: 'c2', content: 'failed', isError: true },
+      { role: 'assistant', content: '', raw: { type: 'openai-responses', content: [] }, toolCalls: [{ id: 'c3', name, arguments: args }] },
+      { role: 'tool', toolCallId: 'c3', content: 'Error: already reported', isError: true },
+    ] })
+    expect(mock.calls.responses[1]).not.toHaveProperty('tools')
+    expect(mock.calls.responses[1].input).toEqual([
+      ...output, { type: 'function_call_output', call_id: 'c1', output: 'found' },
+      { role: 'assistant', content: 'Again' },
+      { type: 'function_call', namespace: 'mushin', name: wire, call_id: 'c2', arguments: '{}' },
+      { type: 'function_call_output', call_id: 'c2', output: 'Error: failed' },
+      { type: 'function_call', namespace: 'mushin', name: wire, call_id: 'c3', arguments: args },
+      { type: 'function_call_output', call_id: 'c3', output: 'Error: already reported' },
+    ])
+  })
+
+  it('recovers interleaved calls by item ID or index and respects finalized arguments', async () => {
+    const client = new plugin.ChatGptService(ctx, mock).client(await login())
+    const first = { type: 'function_call', id: 'item1', call_id: 'c1', name: 'mushin.search_tools' }
+    const second = { type: 'function_call', call_id: 'c2', name: 'bots__list', namespace: 'mushin' }
+    const third = { type: 'function_call', id: 'item3', call_id: 'c3', name: 'bots__get', namespace: 'mushin' }
+    mock.scenario.responseHandler = (_, index) => [
+      { type: 'response.output_text.delta', delta: 'Checking' },
+      { type: 'response.output_item.added', output_index: 0, item: { ...first, arguments: '{' } },
+      { type: 'response.output_item.added', output_index: 1, item: second },
+      { type: 'response.output_item.added', item: { type: 'function_call', id: 'item3' } },
+      { type: 'response.function_call_arguments.delta', item_id: 'item1', delta: '"query":' },
+      { type: 'response.function_call_arguments.delta', output_index: 1, item_id: 'item2', delta: '{"partial":' },
+      { type: 'response.function_call_arguments.done', item_id: 'item2', arguments: '{"limit":2}' },
+      { type: 'response.function_call_arguments.delta', output_index: 0, delta: '"bots"}' },
+      { type: 'response.output_item.done', item: { ...third, arguments: '{"id":"b"}' } },
+      { type: 'response.completed', response: { output: index === 0 ? [] : [first, second, third] } },
+    ]
+    for (const output of [[], [first, second, third]]) {
+      const result = await client.chat(prompt)
+      expect(result).toMatchObject({
+        text: 'Checking', finishReason: 'tool_calls', toolCalls: [
+          { id: 'c1', name: 'search_tools', arguments: '{"query":"bots"}' },
+          { id: 'c2', name: 'bots__list', arguments: '{"limit":2}' },
+          { id: 'c3', name: 'bots__get', arguments: '{"id":"b"}' },
+        ],
+      })
+      if (output.length) expect(result.raw?.content).toEqual(output)
+    }
+  })
+
+  it('never borrows arguments from a different call occupying the same output position', async () => {
+    const client = new plugin.ChatGptService(ctx, mock).client(await login())
+    const item = { type: 'function_call', id: 'fc1', call_id: 'c1', name: 'bots__get', arguments: '{"id":"other"}' }
+    const output = [{ type: 'function_call', id: 'fc2', call_id: 'c2', name: 'bots__list' }]
+    mock.scenario.responseHandler = () => [
+      { type: 'response.output_item.added', output_index: 0, item },
+      { type: 'response.completed', response: { output } },
+    ]
+    expect((await client.chat(prompt)).toolCalls).toEqual([{ id: 'c2', name: 'bots__list', arguments: '{}' }])
+  })
+
+  it('rejects malformed reasoning and function calls before forwarding a result', async () => {
+    const client = new plugin.ChatGptService(ctx, mock).client(await login())
+    for (const event of [
+      { type: 'response.reasoning_text.delta', delta: 123 },
+      { type: 'response.completed', response: { output: [{ type: 'function_call', name: 'bots__list' }] } },
+      { type: 'response.completed', response: { output: [{ type: 'function_call', call_id: 'c', name: 'bots__list', arguments: false }] } },
+      { type: 'response.completed', response: { output: [{ type: 'function_call', call_id: 'c', name: 'bots__list', namespace: 'other' }] } },
+    ]) {
+      mock.scenario.responseHandler = () => [event, { type: 'response.completed', response: { output: [] } }]
+      await expect(client.chat(prompt)).rejects.toMatchObject({ code: 'protocol_error', requestId: 'mock-request-id' })
+    }
+  })
+
+  it('keeps unsupported capability diagnostics on HTTP and late SSE failures', async () => {
+    const record = await provider(await login())
+    const code = 'subscription_sharing_unsupported_capability'
+    mock.scenario.responseError = { status: 400, code, param: 'tools.web_search' }
+    for (const mode of ['completed', 'failed', 'error'] as const) {
+      mock.scenario.stream = mode
+      await expect(ctx.llm.chat({ ...prompt, provider: record.id })).rejects.toMatchObject({
+        code: 'unsupported_capability', param: 'tools.web_search', status: 400, upstreamCode: code,
+        provider: record.id, billingMode: 'subscription', requestId: 'mock-request-id',
+      })
+    }
+    expect(mock.calls.responses).toHaveLength(3)
+  })
+
+  it('distinguishes missing credentials from disabled plan usage before inference', async () => {
+    const client = new plugin.ChatGptService(ctx, mock).client()
+    await expect(client.chat(prompt)).rejects.toMatchObject({ code: 'authorization_required', upstreamCode: 'reauth_required' })
+    mock.scenario.direct = false
+    await login()
+    await expect(client.chat(prompt)).rejects.toMatchObject({ code: 'authorization_required', upstreamCode: 'plan_usage_disabled' })
+    expect(mock.calls.responses).toHaveLength(0)
+  })
+})
+
 async function runChatNode(provider: string) {
   const flow: FlowDocument = {
     id: 'chat', name: 'Chat', bots: [], createdAt: 0, updatedAt: 0,
