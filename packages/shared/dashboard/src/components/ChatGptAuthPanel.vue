@@ -19,7 +19,8 @@ interface LoginStatus {
   message?: string
 }
 
-const emit = defineEmits<{ accounts: [value: ChatGptAccounts] }>()
+defineProps<{ showProviderHint?: boolean }>()
+const emit = defineEmits<{ accounts: [value: ChatGptAccounts]; createProvider: [] }>()
 const { t } = useI18n()
 const data = useDataStore()
 const confirm = useConfirm()
@@ -30,6 +31,7 @@ const busy = ref(false)
 const flow = ref<LoginFlow>()
 const callback = ref('')
 const error = ref('')
+const expired = ref(false)
 const revokeWarning = ref(false)
 let timer: ReturnType<typeof setTimeout> | undefined
 let stopped = false
@@ -50,6 +52,7 @@ async function refresh() {
 async function run(action: () => Promise<void>) {
   if (busy.value) return
   busy.value = true
+  expired.value = false
   error.value = ''
   try {
     await action()
@@ -66,10 +69,9 @@ async function settle(flowId: string, result: LoginStatus) {
   flow.value = undefined
   callback.value = ''
   error.value = ''
+  expired.value = result.status === 'expired'
   if (result.status === 'completed') {
     await Promise.all([refresh(), data.refreshProviders().catch((cause) => toast.error(cause.message))])
-  } else if (result.status === 'expired') {
-    error.value = t('chatgpt.expired')
   } else if (result.status === 'failed') {
     error.value = result.message || t('chatgpt.failed')
   }
@@ -97,6 +99,7 @@ function start(accountId?: string) {
     }
     revokeWarning.value = false
     flow.value = login
+    clearTimeout(timer)
     poll(login)
   })
 }
@@ -131,6 +134,7 @@ function activate(accountId: string) {
 }
 
 function logout(account: ChatGptAccountSummary) {
+  expired.value = false
   confirm.warning({
     title: t('chatgpt.logout'),
     content: t('chatgpt.confirm', { name: account.label || account.email }),
@@ -184,8 +188,15 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <Alert v-if="error" type="error" closable @close="error = ''">{{ error }}</Alert>
+    <Alert v-if="expired" type="warning" closable @close="expired = false">{{ t('chatgpt.expired') }}</Alert>
     <Alert v-if="revokeWarning" type="warning" closable @close="revokeWarning = false">
       {{ t('chatgpt.revokeFailed') }} <a :href="usage" target="_blank" rel="noopener noreferrer">{{ t('chatgpt.usage') }}</a>
+    </Alert>
+    <Alert v-if="showProviderHint && list.accounts.length > 0 && !data.providers.some((p) => p.type === 'chatgpt')" type="info">
+      <div class="actions">
+        <span>{{ t('chatgpt.noProviderHint') }}</span>
+        <Button size="small" type="primary" secondary @click="emit('createProvider')">{{ t('chatgpt.addProvider') }}</Button>
+      </div>
     </Alert>
 
     <article v-for="account in list.accounts" :key="account.accountId">

@@ -14,7 +14,7 @@ export interface Endpoints {
 
 const DIRECT = 'chatgpt.tokens.use.direct'
 const SCOPE = `openid profile email offline_access resource.invoke ${DIRECT}`
-const FLOW_TTL = 5 * 60_000
+const FLOW_TTL = 10 * 60_000
 const CACHE_TTL = 60 * 60_000
 const discovery = z.object({
   issuer: z.url(), authorization_endpoint: z.url(), token_endpoint: z.url(), jwks_uri: z.url(),

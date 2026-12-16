@@ -66,6 +66,15 @@ function openCreate() {
   showEditor.value = true
 }
 
+function openCreateChatGpt() {
+  editing.value = null
+  draft.value = {
+    name: 'ChatGPT', type: 'chatgpt', config: { accountId: '' }, models: [],
+    ...providerPolicy({ billingMode: 'subscription' }),
+  }
+  showEditor.value = true
+}
+
 function openEdit(provider: Provider) {
   editing.value = provider.id
   const { name, type, config, models, defaultModel } = provider
@@ -209,7 +218,7 @@ const initial = (provider: Provider) => [...provider.name.trim()][0]?.toUpperCas
     <FeatureInstallPrompt v-if="providersState === 'not-installed' || providersState === 'disabled'" package="@mushinjs/plugin-providers" icon="i-lucide-key-round" @ready="loadProviders" />
     <template v-else>
 
-    <ChatGptAuthPanel v-if="hasChatGpt" @accounts="accounts = $event" />
+    <ChatGptAuthPanel v-if="hasChatGpt" show-provider-hint @accounts="accounts = $event" @create-provider="openCreateChatGpt" />
 
     <ul v-if="data.providers.length" class="rows">
       <li
