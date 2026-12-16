@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
  * `plugins.reload` already runs the new code. The folders are read from the instance's config at launch.
  */
 const cli = fileURLToPath(new URL('..', import.meta.url))
-const instance = resolve(cli, '../../instance')
+const instance = resolve(cli, '../../../instance')
 
 function pluginDirs() {
   try {
@@ -22,7 +22,7 @@ function pluginDirs() {
   }
 }
 
-const excludes = [resolve(cli, '../dashboard'), join(instance, 'plugins'), ...pluginDirs()]
+const excludes = [resolve(cli, '../../shared/dashboard'), join(instance, 'plugins'), ...pluginDirs()]
 const tsx = createRequire(import.meta.url).resolve('tsx/cli')
 const args = [
   tsx, 'watch', '--clear-screen=false',
