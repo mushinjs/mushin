@@ -5,42 +5,98 @@ import { access, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { type Context, z } from '@mushinjs/core'
 import { defaultConfig, start } from '../../../../core/cli/src/start'
 import { createMockOpenAI } from '../../../../core/cli/tests/helpers/mock-openai'
 import { listenLoopback, usablePort } from '../../src/loopback'
 import { ChatGptStore, type Session } from '../../src/store'
-import { startMockSiwc } from './mock-siwc'
+import { type MockEvent, startMockSiwc } from './mock-siwc'
 
-const scenario = z.enum(['unauthenticated', 'two_active', 'all_states', 'revoke_fail', 'revoke_ok', 'create_chatgpt_provider'])
+const scenario = z.enum([
+  'unauthenticated', 'two_active', 'all_states', 'revoke_fail', 'revoke_ok', 'create_chatgpt_provider',
+  'fairy_tool_approval', 'fairy_quota_429', 'fairy_auth_reauth', 'fairy_plan_usage_disabled', 'fairy_unsupported_capability',
+])
 const states: Session['status'][] = [
   'active', 'expiring_soon', 'plan_usage_disabled', 'reauth_required', 'quota_exhausted', 'account_ineligible',
 ]
 type Issuer = Awaited<ReturnType<typeof startMockSiwc>>
 
-function controls(ctx: Context, mock: Issuer) {
+const bot = z.object({ id: z.string(), name: z.string() })
+const createBot = async (ctx: Context, name: string) => bot.parse(await ctx.actions.call('bots.create', {
+  name, enabled: false, adapter: { type: 'onebot', config: { mode: 'reverse' } },
+}))
+
+function approvalFrames(body: Record<string, unknown>, betaId: string): MockEvent[] {
+  const callId = 'call_delete_beta'
+  const input = z.array(z.record(z.string(), z.unknown())).parse(body.input)
+  // A previous user turn in the same conversation can contain the same fixture call ID.
+  const result = input.slice(input.findLastIndex((item) => item.role === 'user') + 1)
+    .find((item) => item.type === 'function_call_output' && item.call_id === callId)
+  const failed = typeof result?.output === 'string' && result.output.startsWith('Error:')
+  const reasoning = !result ? ['Beta Bot found. ', 'Deletion requires approval.']
+    : failed ? ['Beta Bot deletion ', 'was not confirmed.'] : ['Beta Bot deletion ', 'confirmed.']
+  const text = !result ? ['Please approve ', 'the deletion of Beta Bot.']
+    : failed ? ['Beta Bot was ', 'not deleted.'] : ['Beta Bot has been ', 'deleted successfully.']
+  const frames: MockEvent[] = [
+    ...reasoning.map((delta) => ({ type: 'response.reasoning_summary_text.delta', delta })),
+    ...text.map((delta) => ({ type: 'response.output_text.delta', delta })),
+  ]
+  const output: MockEvent[] = [
+    { type: 'reasoning', summary: [{ type: 'summary_text', text: reasoning.join('') }] },
+    { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: text.join('') }] },
+  ]
+  if (!result) {
+    const call = { type: 'function_call', id: 'fc_delete_beta', call_id: callId, namespace: 'mushin', name: 'bots__delete' }
+    const args = JSON.stringify({ id: betaId })
+    const item = { ...call, arguments: args, status: 'completed' }
+    output.push(item)
+    frames.push(
+      { type: 'response.output_item.added', output_index: 2, item: { ...call, arguments: '' } },
+      { type: 'response.function_call_arguments.delta', item_id: call.id, delta: args.slice(0, 6) },
+      { type: 'response.function_call_arguments.delta', item_id: call.id, delta: args.slice(6) },
+      { type: 'response.function_call_arguments.done', item_id: call.id, arguments: args },
+      { type: 'response.output_item.done', output_index: 2, item },
+    )
+  }
+  frames.push({ type: 'response.completed', response: { status: 'completed', output, usage: { input_tokens: 30, output_tokens: 12 } } })
+  return frames
+}
+
+/** The issuer writes scripted frames synchronously. Pace the UI fixture so the browser can paint each delta. */
+async function* pacedFrames(response: Response, signal?: AbortSignal | null) {
+  for (const frame of (await response.text()).split('\r\n\r\n')) {
+    if (!frame) continue
+    yield Buffer.from(frame + '\r\n\r\n')
+    if (frame.startsWith('event: response.reasoning_summary_text.delta')) await sleep(450, undefined, { signal: signal ?? undefined })
+    if (frame.startsWith('event: response.output_text.delta')) await sleep(150, undefined, { signal: signal ?? undefined })
+  }
+}
+
+function controls(ctx: Context, mock: Issuer, api: Awaited<ReturnType<typeof createMockOpenAI>>) {
   const store = new ChatGptStore(ctx.storage)
+  let openAiBaseline = api.requests.length
+  let siwcBaseline = mock.calls.responses.length
 
-  async function change(name: z.infer<typeof scenario>) {
-    if (name === 'create_chatgpt_provider') {
-      if (!ctx.llm.list().some((provider) => provider.type === 'chatgpt')) {
-        await ctx.llm.create({
-          name: 'Mock ChatGPT', type: 'chatgpt', config: { accountId: '' }, models: ['chatgpt-first', 'codex-second'],
-        })
-      }
-      return
-    }
+  async function ensureChatGptProvider() {
+    if (ctx.llm.list().some((provider) => provider.type === 'chatgpt')) return
+    await ctx.llm.create({
+      name: 'Mock ChatGPT', type: 'chatgpt', config: { accountId: '' }, models: ['chatgpt-first', 'codex-second'],
+    })
+  }
 
-    mock.scenario.revokeStatus = name === 'revoke_fail' ? 503 : 200
+  async function ensureBetaBot() {
+    const bots = bot.array().parse(await ctx.actions.call('bots.list', {}))
+    return (bots.find((item) => item.name === 'Beta Bot') ?? await createBot(ctx, 'Beta Bot')).id
+  }
+
+  async function seedAccounts(statuses: Session['status'][], revoke = false) {
     await store.locked(({ registry, sessions }) => {
       // Revocation switches keep existing browser logins. They can also run standalone.
-      const revoke = name === 'revoke_fail' || name === 'revoke_ok'
       if (revoke && Object.keys(sessions).length) return
       registry.accounts = []
       delete registry.activeAccountId
       for (const id of Object.keys(sessions)) delete sessions[id]
-      const statuses: Session['status'][] = name === 'all_states' ? states
-        : name === 'two_active' ? ['active', 'active'] : revoke ? ['active'] : []
       const now = Date.now()
       for (const [index, status] of statuses.entries()) {
         const number = index + 1
@@ -64,7 +120,55 @@ function controls(ctx: Context, mock: Issuer) {
     ctx.emit('providers/changed')
   }
 
+  const seedSingleAccount = (status: 'active' | 'plan_usage_disabled') => seedAccounts([status])
+
+  async function change(name: z.infer<typeof scenario>) {
+    mock.scenario.responseHandler = undefined
+    mock.scenario.responseError = undefined
+    mock.scenario.stream = 'completed'
+    if (name === 'create_chatgpt_provider') return ensureChatGptProvider()
+    mock.scenario.revokeStatus = name === 'revoke_fail' ? 503 : 200
+    if (!name.startsWith('fairy_')) {
+      const revoke = name === 'revoke_fail' || name === 'revoke_ok'
+      return seedAccounts(name === 'all_states' ? states : name === 'two_active' ? ['active', 'active'] : revoke ? ['active'] : [], revoke)
+    }
+
+    openAiBaseline = api.requests.length
+    siwcBaseline = mock.calls.responses.length
+    await seedSingleAccount(name === 'fairy_plan_usage_disabled' ? 'plan_usage_disabled' : 'active')
+    await ensureChatGptProvider()
+    switch (name) {
+      case 'fairy_tool_approval': {
+        const betaId = await ensureBetaBot()
+        mock.scenario.responseHandler = (body) => approvalFrames(body, betaId)
+        break
+      }
+      case 'fairy_quota_429':
+        mock.scenario.responseError = {
+          status: 429, code: 'subscription_sharing_usage_limit_exceeded', message: 'ChatGPT subscription usage limit reached.',
+          reset_at: Math.floor(Date.now() / 1000) + 3600,
+        }
+        break
+      case 'fairy_auth_reauth':
+        mock.scenario.responseError = { status: 401, code: 'invalid_user', message: 'ChatGPT session expired. Sign in again.' }
+        break
+      case 'fairy_unsupported_capability':
+        mock.scenario.responseError = {
+          status: 400, code: 'subscription_sharing_unsupported_capability',
+          message: 'Web search tool is not supported on this subscription.', param: 'tools.web_search',
+        }
+        break
+    }
+  }
+
   async function handle(req: IncomingMessage, res: ServerResponse) {
+    if (req.method === 'GET' && req.url === '/__inspect') {
+      return res.end(JSON.stringify({
+        openAiCalls: api.requests.length - openAiBaseline,
+        siwcResponseCalls: mock.calls.responses.length - siwcBaseline,
+        lastSiwcRequest: mock.calls.responses.at(-1) ?? null,
+      }))
+    }
     if (req.method !== 'POST' || !['/__scenario', '/__mint_callback'].includes(req.url ?? '')) {
       return res.writeHead(404).end()
     }
@@ -135,18 +239,22 @@ async function boot() {
   const localFetch = globalThis.fetch
   const apiOrigin = new URL(api.baseURL).origin
   cleanup.push(async () => { globalThis.fetch = localFetch })
-  globalThis.fetch = (input, init) => {
+  globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input)
     if (url.origin !== mock.authBaseURL && url.origin !== apiOrigin) {
       throw new Error('External fetch disabled in the UI mock')
     }
-    return localFetch(input, { ...init, redirect: init?.redirect === 'manual' ? 'manual' : 'error' })
+    const response = await localFetch(input, { ...init, redirect: init?.redirect === 'manual' ? 'manual' : 'error' })
+    if (url.href === mock.apiBaseURL + '/responses' && mock.scenario.responseHandler && response.ok) {
+      return new Response(ReadableStream.from(pacedFrames(response, init?.signal)), { headers: response.headers })
+    }
+    return response
   }
   process.env.MUSHIN_ADMIN_TOKEN = 'mock-ui-token'
   process.env.CHATGPT_SIWC_AUTH_BASE_URL = mock.authBaseURL
   process.env.CHATGPT_SIWC_API_BASE_URL = mock.apiBaseURL
   delete process.env.MUSHIN_DEV_DASHBOARD
-  const enabled = ['server', 'storage', 'providers', 'provider-openai', 'provider-chatgpt', 'bots', 'adapter-onebot', 'console']
+  const enabled = ['server', 'storage', 'providers', 'provider-openai', 'provider-chatgpt', 'bots', 'adapter-onebot', 'fairy', 'console']
   // Keep market explicitly disabled so the CLI doesn't auto-add it as an essential plugin.
   const plugins = defaultConfig().plugins.filter(({ id }) => enabled.includes(id) || id === 'market')
     .map((entry) => entry.id === 'market' ? { ...entry, enabled: false } : entry)
@@ -167,11 +275,9 @@ async function boot() {
   })
   const test = await ctx.llm.test(provider.id)
   if (!test.ok) throw new Error(test.error)
-  for (const name of ['Alpha Bot', 'Beta Bot']) {
-    await ctx.actions.call('bots.create', { name, enabled: false, adapter: { type: 'onebot', config: { mode: 'reverse' } } })
-  }
+  for (const name of ['Alpha Bot', 'Beta Bot']) await createBot(ctx, name)
 
-  const server = controls(ctx, mock)
+  const server = controls(ctx, mock, api)
   const port = await listenLoopback(server)
   cleanup.push(async () => {
     const closed = once(server, 'close')
@@ -180,7 +286,10 @@ async function boot() {
     await closed
   })
   const mockControlUrl = `http://127.0.0.1:${port}`
-  console.log(JSON.stringify({ url, loginUrl: `${url}/login?next=/providers#token=mock-ui-token`, mockControlUrl }))
+  console.log(JSON.stringify({
+    url, loginUrl: `${url}/login?next=/providers#token=mock-ui-token`,
+    fairyLoginUrl: `${url}/login?next=/fairy#token=mock-ui-token`, mockControlUrl,
+  }))
 }
 
 try {

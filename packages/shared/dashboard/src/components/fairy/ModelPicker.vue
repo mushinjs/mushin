@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Button, Popover, useToast } from '@mushinjs/ui'
+import { Button, Popover, Tag, useToast } from '@mushinjs/ui'
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useDataStore } from '../../stores/data'
@@ -50,6 +50,8 @@ const groups = computed(() => {
       return {
         id: provider.id,
         name: provider.name,
+        billingMode: provider.billingMode,
+        allowFairy: provider.accessScope?.allowFairy ?? true,
         total: models.length,
         models: models.filter((model) => !words || model.toLowerCase().includes(words) || provider.name.toLowerCase().includes(words)),
       }
@@ -138,7 +140,9 @@ defineExpose({ open })
         <template v-for="group in groups" :key="group.id">
           <button type="button" class="model-group" :aria-expanded="isOpen(group.id)" @click="toggleGroup(group.id)">
             <span class="i-lucide-chevron-right group-caret" :class="{ open: isOpen(group.id) }" />
-            <span class="group-name">{{ group.name }}</span>
+            <span class="group-name" :title="group.name">{{ group.name }}</span>
+            <Tag v-if="group.billingMode === 'subscription'" size="tiny" type="info">{{ t('billing.subscription') }}</Tag>
+            <Tag v-if="!group.allowFairy" size="tiny" type="warning">{{ t('fairyPicker.fairyOff') }}</Tag>
             <span v-if="active === group.id" class="group-dot" />
             <span class="group-count">{{ group.models.length }}</span>
           </button>

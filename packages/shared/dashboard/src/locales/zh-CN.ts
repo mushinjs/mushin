@@ -2395,7 +2395,36 @@ const zhCN: typeof en = {
   fairyNotice: {
     effort_ignored: '这个模型不支持带工具时设置推理强度，本次按默认强度回答。',
   },
+  fairyReasoning: {
+    label: '推理过程',
+    streaming: '正在推理…',
+  },
+  fairyErrors: {
+    titles: {
+      quota_exhausted: '用量已达上限',
+      reauth_required: '需要重新登录',
+      plan_usage_disabled: '未启用套餐用量',
+      access_scope_denied: 'Fairy 无权使用此提供商',
+      account_ineligible: '账号不符合使用条件',
+      unsupported_capability: '不支持此功能',
+      generic: 'Fairy 未能完成回复',
+    },
+    descriptions: {
+      quota_exhausted: '请查看用量重置时间，等额度恢复后重试，或换个模型。',
+      reauth_required: '请前往「模型提供商」重新登录账号，然后重试。',
+      plan_usage_disabled: '请在 ChatGPT 设置中启用套餐用量，再前往「模型提供商」重新登录。',
+      access_scope_denied: '请前往「模型提供商」检查「允许 Fairy 使用」和访问白名单，或换个模型。',
+      account_ineligible: '此账号无法共享订阅，请前往「模型提供商」选择其他账号。',
+      unsupported_capability: '请移除不支持的选项，或换用支持此功能的模型。',
+    },
+    billingIsolatedBadge: '计费隔离',
+    billingIsolated: '计费已隔离，未回退到付费 API',
+    param: '参数',
+    requestId: '请求 ID',
+    providers: '前往模型提供商',
+  },
   fairyPicker: {
+    fairyOff: 'Fairy 已禁用',
     modelTitle: '接下来用的模型',
     default: '默认模型',
     defaultHint: '跟随 Fairy 设置',

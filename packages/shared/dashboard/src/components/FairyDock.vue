@@ -7,6 +7,7 @@ import { type ChatItem, DELEGATE, resendable, useConversation } from '../stores/
 import { type Recommendation, useFairySceneStore } from '../stores/fairyScene'
 import { useDataStore } from '../stores/data'
 import type { FairySkill, ShownRef } from '../types'
+import FairyErrorCard from './fairy/FairyErrorCard.vue'
 import FairyMessage from './fairy/FairyMessage.vue'
 import FairyToolCall from './fairy/FairyToolCall.vue'
 import ToolPeek from './fairy/ToolPeek.vue'
@@ -392,7 +393,7 @@ async function scrollToEnd(force = false) {
   unread.value = false
 }
 
-watch(() => [fairy.items.length, fairy.streaming, fairy.items.at(-1), fairy.visibleAsks().length, fairy.queued.length], () => scrollToEnd(), { deep: true })
+watch(() => [fairy.items.length, fairy.reasoning, fairy.streaming, fairy.items.at(-1), fairy.visibleAsks().length, fairy.queued.length], () => scrollToEnd(), { deep: true })
 // A conversation opens at its end.
 watch(() => fairy.current, () => scrollToEnd(true))
 onMounted(() => scrollToEnd(true))
@@ -560,6 +561,10 @@ onMounted(() => scrollToEnd(true))
                   <Tooltip v-if="!fairy.running && (item.text || item.refs?.length || item.skills?.length)"><template #trigger><Button size="tiny" quaternary circle icon="i-lucide-pencil" :aria-label="t('fairy.edit')" @click="startEdit(item)" /></template>{{ t('fairy.edit') }}</Tooltip>
                 </div>
               </div>
+              <details v-else-if="item.kind === 'reasoning'" class="msg reasoning">
+                <summary>{{ t('fairyReasoning.label') }}</summary>
+                <div>{{ item.text }}</div>
+              </details>
               <div v-else-if="item.kind === 'assistant'" class="msg-wrap assistant">
                 <div class="msg assistant"><FairyMessage :text="item.text" /></div>
                 <div class="msg-actions">
@@ -577,13 +582,14 @@ onMounted(() => scrollToEnd(true))
               <div v-else-if="item.kind === 'notice'" class="msg note">
                 <span class="i-lucide-info" /><span>{{ t(`fairyNotice.${item.code}`) }}</span>
               </div>
-              <div v-else-if="item.kind === 'error'" class="msg error">
-                <div class="error-text"><span class="i-lucide-circle-alert" /> {{ item.text }}</div>
-                <div v-if="index === rows.length - 1 && !fairy.running" class="error-actions">
-                  <Button size="tiny" secondary icon="i-lucide-rotate-ccw" @click="fairy.retry({ scene: { ...scenes.scene } })">{{ t('fairy.retry') }}</Button>
-                  <Button size="tiny" secondary icon="i-lucide-replace" @click="changeModel">{{ t('fairy.changeModel') }}</Button>
-                </div>
-              </div>
+              <FairyErrorCard
+                v-else-if="item.kind === 'error'"
+                :text="item.text"
+                :detail="item.detail"
+                :can-act="index === rows.length - 1 && !fairy.running"
+                @retry="fairy.retry({ scene: { ...scenes.scene } })"
+                @change-model="changeModel"
+              />
               <FairyToolCall
                 v-else
                 :item="item"
@@ -601,8 +607,12 @@ onMounted(() => scrollToEnd(true))
 
         <AskCard v-for="ask in otherAsks" :key="ask.id" :ask="ask" @answer="(result) => fairy.answer(ask.id, result)" />
 
+        <details v-if="fairy.reasoning" open class="msg reasoning streaming">
+          <summary><Spin :size="12" /> {{ t('fairyReasoning.streaming') }}</summary>
+          <div>{{ fairy.reasoning }}</div>
+        </details>
         <div v-if="fairy.streaming" class="msg assistant streaming"><FairyMessage :text="fairy.streaming" streaming /></div>
-        <div v-else-if="fairy.running && !waitingOnYou" class="thinking"><Spin :size="14" /> {{ t('fairy.thinking') }}</div>
+        <div v-else-if="fairy.running && !fairy.reasoning && !waitingOnYou" class="thinking"><Spin :size="14" /> {{ t('fairy.thinking') }}</div>
 
         <!-- Written while Fairy works: below the work until it reads them before its next step. -->
         <div v-for="(item, index) in fairy.queued" :key="`${item.id}-${index}`" class="msg-wrap user queued">
@@ -1180,31 +1190,26 @@ onMounted(() => scrollToEnd(true))
   animation: blink 1s steps(2) infinite;
 }
 
-.msg.error {
+.msg.reasoning {
   align-self: stretch;
   max-width: none;
-  color: var(--bad);
-  background: var(--bad-soft);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  padding: 0;
+  color: var(--fg2);
+  font-size: 13px;
+  white-space: normal;
 }
 
-.error-text {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  word-break: break-word;
+.reasoning summary {
+  cursor: pointer;
+  font-weight: 500;
 }
 
-.error-text > span {
-  flex: none;
-  margin-top: 3px;
-}
-
-.error-actions {
-  display: flex;
-  gap: 6px;
+.reasoning > div {
+  margin: 6px 0 0 4px;
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+  color: var(--fg3);
+  white-space: pre-wrap;
 }
 
 @keyframes blink {

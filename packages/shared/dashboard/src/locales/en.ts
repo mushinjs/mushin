@@ -2394,7 +2394,36 @@ export default {
   fairyNotice: {
     effort_ignored: 'This model takes no reasoning effort together with tools, so it answers with its default effort.',
   },
+  fairyReasoning: {
+    label: 'Reasoning',
+    streaming: 'Reasoning…',
+  },
+  fairyErrors: {
+    titles: {
+      quota_exhausted: 'Usage limit reached',
+      reauth_required: 'Sign in again',
+      plan_usage_disabled: 'Plan usage is disabled',
+      access_scope_denied: 'Fairy access denied',
+      account_ineligible: 'Account not eligible',
+      unsupported_capability: 'Unsupported capability',
+      generic: 'Fairy could not finish this reply',
+    },
+    descriptions: {
+      quota_exhausted: 'Check when your usage limit resets. Retry after it resets or choose another model.',
+      reauth_required: 'Open Providers and sign in to your account again, then retry.',
+      plan_usage_disabled: 'Enable plan usage in ChatGPT settings, then sign in again under Providers.',
+      access_scope_denied: 'Open Providers to check “Allow Fairy” and the access lists, or choose another model.',
+      account_ineligible: 'This account cannot share its subscription. Choose another account under Providers.',
+      unsupported_capability: 'Remove the unsupported option or choose a model that supports it.',
+    },
+    billingIsolatedBadge: 'Billing isolated',
+    billingIsolated: 'Billing isolated — did not fall back to paid API',
+    param: 'Parameter',
+    requestId: 'Request ID',
+    providers: 'Go to Providers',
+  },
   fairyPicker: {
+    fairyOff: 'Fairy off',
     modelTitle: 'Model for the next messages',
     default: 'Default model',
     defaultHint: 'Follows the Fairy settings',

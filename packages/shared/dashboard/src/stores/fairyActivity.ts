@@ -2,6 +2,7 @@ import { useToast } from '@mushinjs/ui'
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import { on } from '../api'
+import { classifyFairyError } from '../fairyErrorPolicy'
 import { i18n } from '../i18n'
 import type { FairyEvent } from '../types'
 import { useFairyPane, useFairyStore } from './fairy'
@@ -82,7 +83,11 @@ export const useFairyActivityStore = defineStore('fairyActivity', () => {
     const action = { label: t('fairyActivity.view'), onClick: () => show(session) }
     if (event.type === 'done') toast.success(t('fairyActivity.toastDone', { title }), { duration: 6000, closable: true, action })
     else if (event.code === 'max_steps') toast.warning(t('fairyActivity.toastLimit', { title }), { duration: 8000, closable: true, action })
-    else toast.error(t('fairyActivity.toastError', { title, error: event.error.split('\n')[0]!.slice(0, 80) }), { duration: 8000, closable: true, action })
+    else {
+      const card = classifyFairyError(event.detail)
+      const error = card.kind === 'generic' ? event.error.split('\n')[0]!.slice(0, 80) : t(card.titleKey)
+      toast.error(t('fairyActivity.toastError', { title, error }), { duration: 8000, closable: true, action })
+    }
   }
 
   function handle(event: FairyEvent) {

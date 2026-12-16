@@ -3,6 +3,7 @@ import { Popover, Slider, Tooltip } from '@mushinjs/ui'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { modelCapabilities } from '../../models'
+import { useDataStore } from '../../stores/data'
 import { EFFORTS, useConversation } from '../../stores/fairy'
 import { useFairyDefaults } from './fairyDefaults'
 
@@ -12,11 +13,16 @@ import { useFairyDefaults } from './fairyDefaults'
  */
 const { t } = useI18n()
 const fairy = useConversation()
+const data = useDataStore()
 const defaults = useFairyDefaults()
 
-/** The model in use; the name is all there is to go by, so an unknown model counts as one that reasons. */
+const activeProvider = computed(() => {
+  const id = fairy.choice.provider ?? defaults.provider.value ?? data.providers.find((item) => item.isDefault)?.id
+  return data.providers.find((item) => item.id === id)
+})
+/** ChatGPT subscription slugs need not match the API model naming conventions. */
 const model = computed(() => fairy.choice.model ?? (fairy.choice.provider ? undefined : defaults.model.value))
-const supported = computed(() => !model.value || modelCapabilities(model.value).includes('reasoning'))
+const supported = computed(() => !model.value || activeProvider.value?.type === 'chatgpt' || modelCapabilities(model.value).includes('reasoning'))
 
 const levels = computed(() => ['default', ...EFFORTS].map((key) => t(`fairyPicker.efforts.${key}`)))
 /** 0 is the default effort, then one step per level. */

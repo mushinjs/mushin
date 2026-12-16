@@ -4,7 +4,7 @@ import { call, on } from '../api'
 import { unwrapCall } from '../components/fairy/records'
 import { ATTACH_MESSAGE, embedded, MAX_REFS, type PendingRef, refKey, wireRef } from '../components/fairy/refs'
 import { prefs } from '../prefs'
-import type { FairyCommands, FairyEvent, FairyGroup, FairyMessage, FairyScene, FairySessionSummary, FairySkill, FairyTaskReport, Risk, ShownRef } from '../types'
+import type { FairyCommands, FairyErrorDetail, FairyEvent, FairyGroup, FairyMessage, FairyScene, FairySessionSummary, FairySkill, FairyTaskReport, Risk, ShownRef } from '../types'
 
 export type ToolState = 'running' | 'confirm' | 'ok' | 'error' | 'declined'
 
@@ -22,9 +22,10 @@ export type ChatItem =
   /** `skills` are names, shown; `skillIds` the same skills, to apply them again when the message is edited or retried. */
   | { kind: 'user'; text: string; skills?: string[]; skillIds?: string[]; refs?: ShownRef[] }
   | { kind: 'assistant'; text: string }
+  | { kind: 'reasoning'; text: string }
   | { kind: 'tool'; id: string; action: string; input: unknown; risk?: Risk; state: ToolState; result?: unknown; error?: string; task?: TaskView }
   /** `code` is `max_steps` when the reply ran out of tool rounds; the dock offers to continue. */
-  | { kind: 'error'; text: string; code?: 'max_steps' }
+  | { kind: 'error'; text: string; code?: 'max_steps'; detail?: FairyErrorDetail }
   /** Shown by the dashboard itself, e.g. for /status; never sent to the model. */
   | { kind: 'note'; text: string }
   /** A notice from Fairy about the running turn, shown in the user's language. */
@@ -190,6 +191,7 @@ function conversation(pane: string) {
     } catch {}
   }, { deep: true })
   const streaming = ref('')
+  const reasoning = ref('')
   const running = ref(false)
   let adopting = false
 
@@ -250,7 +252,7 @@ function conversation(pane: string) {
     items.value = toItems(session.messages)
     queued.value = []
     running.value = session.running
-    streaming.value = ''
+    resetStream()
     usage.value = undefined
   }
 
@@ -297,12 +299,24 @@ function conversation(pane: string) {
     usage.value = undefined
     items.value = []
     queued.value = []
-    streaming.value = ''
+    resetStream()
     running.value = false
   }
 
+  function resetStream() {
+    reasoning.value = ''
+    streaming.value = ''
+  }
+
+  function flushReasoning() {
+    if (!reasoning.value) return
+    items.value.push({ kind: 'reasoning', text: reasoning.value })
+    reasoning.value = ''
+  }
+
   function flush() {
-    if (streaming.value.trim()) items.value.push({ kind: 'assistant', text: streaming.value })
+    flushReasoning()
+    if (streaming.value) items.value.push({ kind: 'assistant', text: streaming.value })
     streaming.value = ''
   }
 
@@ -387,14 +401,18 @@ function conversation(pane: string) {
     switch (event.type) {
       case 'start':
         running.value = true
-        streaming.value = ''
+        resetStream()
         // Written as the last turn ended: it starts this one.
         markRead(queued.value.filter((item) => item.id === 'local').map((item) => item.id))
         break
       case 'queued':
         pendingItem(event.id, event.text)
         break
+      case 'reasoning':
+        reasoning.value += event.text
+        break
       case 'delta':
+        flushReasoning()
         streaming.value += event.text
         break
       case 'tool-call':
@@ -439,7 +457,11 @@ function conversation(pane: string) {
         break
       case 'error':
         flush()
-        items.value.push({ kind: 'error', text: event.error, ...(event.code === 'max_steps' ? { code: 'max_steps' as const } : {}) })
+        items.value.push({
+          kind: 'error', text: event.error,
+          ...(event.code === 'max_steps' ? { code: 'max_steps' as const } : {}),
+          ...(event.detail ? { detail: event.detail } : {}),
+        })
         clearPending()
         running.value = false
         refreshSessions().catch(() => {})
@@ -549,6 +571,8 @@ function conversation(pane: string) {
       if (current.value && options.rewind === undefined) await steer(text, picked)
       return
     }
+    // Includes edits and retries, even if the request fails before the start event.
+    resetStream()
     items.value.push({
       kind: 'user',
       text,
@@ -575,6 +599,7 @@ function conversation(pane: string) {
       })
       current.value ??= result.session
     } catch (error) {
+      flush()
       items.value.push({ kind: 'error', text: (error as Error).message })
       if (fromInput && !refs.value.length) refs.value = attached
       running.value = false
@@ -647,7 +672,7 @@ function conversation(pane: string) {
   }
 
   return {
-    pane, open, sessions, groups, current, task, items, queued, choice, approvals, streaming, running, usage, skills, commands, toolsStale, asks, refs, attach, detach,
+    pane, open, sessions, groups, current, task, items, queued, choice, approvals, streaming, reasoning, running, usage, skills, commands, toolsStale, asks, refs, attach, detach,
     refreshSessions, updateSession, refreshPickers, load, newChat, note, ask, visibleAsks, answer, send, edit, retry, confirm, confirmTask, setApprovals, cancel, remove, bind,
   }
 }
