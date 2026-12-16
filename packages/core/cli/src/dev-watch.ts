@@ -27,7 +27,7 @@ const tsx = createRequire(import.meta.url).resolve('tsx/cli')
 const args = [
   tsx, 'watch', '--clear-screen=false',
   ...excludes.flatMap((dir) => ['--exclude', `${dir.replace(/\\/g, '/')}/**`]),
-  join(cli, 'src/dev.ts'), 'start', '--dir', instance,
+  join(cli, 'src/dev.ts'), 'start', '--dir', instance, ...process.argv.slice(2),
 ]
 const child = spawn(process.execPath, args, { cwd: cli, stdio: 'inherit' })
 // Ctrl+C reaches both through the terminal; tsx watch stops its child and exits.
