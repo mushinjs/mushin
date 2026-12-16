@@ -146,7 +146,7 @@ function sessionFrom(grant: z.infer<typeof tokens>, previous?: Session): Session
   const grantedScopes = grant.scope?.split(/\s+/).filter(Boolean) ?? previous?.grantedScopes ?? []
   return {
     accessToken: grant.access_token, refreshToken, idToken, grantedScopes, expiresAt, earliestRefreshAt,
-    status: !grantedScopes.includes(DIRECT) ? 'plan_usage_disabled' : expiresAt <= now + 300_000 ? 'expiring_soon' : 'active',
+    status: !grantedScopes.includes(DIRECT) ? 'plan_usage_disabled' : 'active',
     updatedAt: now,
   }
 }

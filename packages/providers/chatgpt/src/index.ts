@@ -37,6 +37,9 @@ export function resolveEndpoints(config: Config = {}): Endpoints {
   }
 }
 
+/** Warn when a 30-day refresh token has been idle for 25+ days, not on 1-hour access token expiry. */
+const REFRESH_EXPIRING_AFTER = 25 * 24 * 60 * 60_000
+
 export interface ChatGptAccounts {
   activeAccountId?: string
   accounts: ChatGptAccountSummary[]
@@ -69,7 +72,7 @@ export class ChatGptService {
         const { status, statusDetail, quotaResetAt, expiresAt, updatedAt } = session
         accounts.push({
           accountId, email, label, createdAt, updatedAt, statusDetail, quotaResetAt, expiresAt,
-          status: status === 'active' && expiresAt <= Date.now() + 300_000 ? 'expiring_soon' : status,
+          status: status === 'active' && Date.now() - updatedAt >= REFRESH_EXPIRING_AFTER ? 'expiring_soon' : status,
         })
       }
       return { activeAccountId: registry.activeAccountId, accounts }

@@ -371,7 +371,8 @@ describe('durable token rotation and revocation', () => {
     mock.scenario.refreshDelay = 250
     const id = await login()
     const before = (await sessions())[id]
-    expect((await list()).accounts[0].status).toBe('expiring_soon')
+    // A short-lived access token auto-refreshes transparently; keep status active while refresh token is fresh.
+    expect((await list()).accounts[0].status).toBe('active')
     const script = fileURLToPath(new URL('./helpers/refresh-child.ts', import.meta.url))
     const children = [1, 2].map(() => fork(script, [dir, mock.authBaseURL, mock.apiBaseURL], {
       execArgv: ['--import', 'tsx'], windowsHide: true,
@@ -406,6 +407,17 @@ describe('durable token rotation and revocation', () => {
       for (const child of children) if (child.exitCode === null) child.kill()
       await Promise.all(exited)
     }
+  })
+
+  it('reports expiring_soon only when the 30-day refresh token is idle for 25+ days', async () => {
+    const id = await login()
+    const saved = await sessions()
+    saved[id].expiresAt = Date.now() - 60_000
+    await writeFile(sessionsPath, JSON.stringify(saved))
+    expect((await list()).accounts[0].status).toBe('active')
+    saved[id].updatedAt = Date.now() - 25 * 24 * 60 * 60_000
+    await writeFile(sessionsPath, JSON.stringify(saved))
+    expect((await list()).accounts[0].status).toBe('expiring_soon')
   })
 
   it('respects the earliest refresh time, then refreshes before using an expired token', async () => {
