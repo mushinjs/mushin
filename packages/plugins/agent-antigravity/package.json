@@ -1,0 +1,63 @@
+{
+  "name": "@mushinjs/plugin-agent-antigravity",
+  "version": "1.0.0",
+  "description": "Connect local Antigravity CLI sessions via ACP",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mushinjs/mushin.git",
+    "directory": "packages/plugins/agent-antigravity"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keywords": [
+    "mushin-plugin"
+  ],
+  "mushin": {
+    "kind": "app",
+    "category": "core",
+    "displayName": {
+      "en": "Antigravity Agent (ACP)",
+      "zh-CN": "Antigravity Agent (ACP)"
+    },
+    "description": {
+      "en": "Connect local Antigravity CLI sessions via ACP",
+      "zh-CN": "通过 ACP 接入本地 Antigravity CLI 会话"
+    },
+    "requires": {
+      "mushin": "^1.0.0",
+      "plugins": {
+        "@mushinjs/plugin-agent-sessions": "*",
+        "@mushinjs/plugin-storage": "*"
+      }
+    }
+  },
+  "peerDependencies": {
+    "@mushinjs/core": "^1.0.0",
+    "@mushinjs/plugin-agent-sessions": "^1.0.0",
+    "@mushinjs/plugin-providers": "^1.0.0",
+    "@mushinjs/plugin-storage": "^1.0.0"
+  },
+  "devDependencies": {
+    "@mushinjs/core": "workspace:*",
+    "@mushinjs/plugin-agent-sessions": "workspace:*",
+    "@mushinjs/plugin-providers": "workspace:*",
+    "@mushinjs/plugin-storage": "workspace:*"
+  }
+}
