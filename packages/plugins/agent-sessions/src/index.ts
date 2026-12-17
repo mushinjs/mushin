@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path'
 import { Context, MushinError, Service, z } from '@mushinjs/core'
 import type {} from '@mushinjs/plugin-storage'
 import { AttachmentStore } from './attachments'
+import { agentChatNode, agentResetNode } from './nodes'
 import { SessionQueue } from './queue'
 import {
   type AgentAuditEntry, type AgentEvent, type AgentMessageInput, type AgentPermissionDecision,
@@ -26,6 +27,8 @@ declare module '@mushinjs/core' {
 const mappingsKey = 'agent-sessions/mappings'
 const timeout = z.number().int().min(0).max(2_147_483_647)
 export const Config = z.object({
+  defaultMaxConcurrentTurns: z.number().int().nonnegative().default(4),
+  idleTimeoutMs: timeout.default(900_000),
   defaultMaxQueue: z.number().int().nonnegative().default(5),
   defaultQueueTimeoutMs: timeout.default(120_000),
   defaultPermissionTimeoutMs: timeout.default(60_000),
@@ -95,7 +98,9 @@ export class AgentSessionsService extends Service {
   private readonly config: z.output<typeof Config>
   private readonly forbidden: string[]
   private readonly clients = new Map<string, AgentSessionClient>()
-  private readonly queue = new SessionQueue()
+  private readonly queue: SessionQueue
+  private readonly idleTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private disposed = false
   private readonly mappings = new Map<string, AgentSessionRecord>()
   private ready?: Promise<void>
   private writes = Promise.resolve()
@@ -103,12 +108,22 @@ export class AgentSessionsService extends Service {
   constructor(private readonly home: Context, config: z.input<typeof Config> = {}) {
     super(home, 'agentSessions')
     this.config = Config.parse(config)
+    this.queue = new SessionQueue(this.config.defaultMaxConcurrentTurns)
     this.forbidden = forbiddenRoots(home)
     this.attachments = new AttachmentStore(join(home.storage.dirs.cache, 'agent-sessions', 'attachments'))
   }
 
   async *[Service.init]() {
     await this.start()
+    yield () => {
+      this.disposed = true
+      for (const timer of this.idleTimers.values()) clearTimeout(timer)
+      this.idleTimers.clear()
+    }
+    yield this.home.inject(['flows'], (ctx) => {
+      ctx.flows.defineNode(agentChatNode(this))
+      ctx.flows.defineNode(agentResetNode(this))
+    }).dispose
     const actions = this.home.actions
     yield actions.define({
       name: 'agentSessions.clients.list', description: 'List registered agent clients.',
@@ -191,18 +206,41 @@ export class AgentSessionsService extends Service {
     return this.home.storage.append('agent-sessions/audit', entry)
   }
 
+  private clearIdle(keyId: string) {
+    clearTimeout(this.idleTimers.get(keyId))
+    this.idleTimers.delete(keyId)
+  }
+
+  private scheduleIdle(keyId: string) {
+    const { idleTimeoutMs } = this.config
+    if (!idleTimeoutMs || this.disposed || this.queue.isBusy(keyId) || this.idleTimers.has(keyId)) return
+    const record = this.mappings.get(keyId)
+    if (!record || record.status !== 'active') return
+    const timer = setTimeout(() => {
+      this.idleTimers.delete(keyId)
+      if (this.queue.isBusy(keyId)) return
+      // Hold the key until close finishes so a new turn cannot race it with a resume.
+      void this.queue.enqueue(keyId, async () => {
+        await this.clients.get(record.agentId)?.closeSession(record.externalSessionId)
+      }, { sessionOnly: true }).catch(() => {})
+    }, idleTimeoutMs)
+    timer.unref()
+    this.idleTimers.set(keyId, timer)
+  }
+
   resetSession(key: AgentSessionKey): Promise<boolean> {
     const keyId = buildSessionKeyId(key)
-    return this.queue.enqueue(keyId, () => this.remove(keyId, 'session_reset'))
+    return this.queue.enqueue(keyId, () => this.remove(keyId, 'session_reset'), { sessionOnly: true })
   }
 
   invalidateSession(key: AgentSessionKey, reason?: string): Promise<boolean> {
     const keyId = buildSessionKeyId(key)
-    return this.queue.enqueue(keyId, () => this.remove(keyId, 'session_invalidated', reason))
+    return this.queue.enqueue(keyId, () => this.remove(keyId, 'session_invalidated', reason), { sessionOnly: true })
   }
 
   /** Called with the key's slot held, including recovery within an active turn. */
   private async remove(keyId: string, event: 'session_reset' | 'session_invalidated', reason?: string) {
+    this.clearIdle(keyId)
     await this.start()
     const record = this.mappings.get(keyId)
     if (!record) return false
@@ -270,13 +308,15 @@ export class AgentSessionsService extends Service {
     const client = this.getClient(key.agentId)
     if (!client) throw new MushinError('not_found', 'Agent "' + key.agentId + '" is not registered')
     const turn = { ...opts, key, session: { ...opts.session } }
-    // Reserve the slot before the first filesystem await so concurrent calls cannot overtake each other.
-    const release = await this.queue.acquire(keyId, {
-      maxQueue: opts.queue?.maxQueue ?? this.config.defaultMaxQueue,
-      queueTimeoutMs: opts.queue?.queueTimeoutMs ?? this.config.defaultQueueTimeoutMs,
-      signal: opts.signal, onQueued: opts.onQueued,
-    })
+    let release: (() => void) | undefined
     try {
+      // Reserve the slot before the first filesystem await so concurrent calls cannot overtake each other.
+      release = await this.queue.acquire(keyId, {
+        maxQueue: opts.queue?.maxQueue ?? this.config.defaultMaxQueue,
+        queueTimeoutMs: opts.queue?.queueTimeoutMs ?? this.config.defaultQueueTimeoutMs,
+        signal: opts.signal, onQueued: opts.onQueued,
+      })
+      this.clearIdle(keyId)
       const controller = new AbortController()
       const signal = opts.signal ? AbortSignal.any([controller.signal, opts.signal]) : controller.signal
       signal.throwIfAborted()
@@ -296,7 +336,10 @@ export class AgentSessionsService extends Service {
       }
     } finally {
       opts.signal?.removeEventListener('abort', stop)
-      release()
+      if (release) {
+        release()
+        this.scheduleIdle(keyId)
+      }
     }
   }
 

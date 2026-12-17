@@ -16,6 +16,8 @@ const byType: Record<string, string> = {
   'data.setVar': 'i-lucide-save',
   'data.increment': 'i-lucide-calculator',
   'ai.chat': 'i-lucide-sparkles',
+  'agent.chat': 'i-lucide-bot-message-square',
+  'agent.reset': 'i-lucide-rotate-ccw',
   'ai.classify': 'i-lucide-tags',
   'action.reply': 'i-lucide-message-circle-more',
   'action.send': 'i-lucide-send',

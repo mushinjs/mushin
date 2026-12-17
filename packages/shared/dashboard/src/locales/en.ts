@@ -924,6 +924,7 @@ export default {
       blank: { title: 'Blank', description: 'An empty canvas.' },
       keyword: { title: 'Keyword reply', description: 'Send a fixed reply when a message contains a keyword.' },
       llm: { title: 'Ask the LLM', description: 'Pass messages that mention the bot to the LLM and reply with its answer.' },
+      agentSafe: { title: 'Private agent assistant', description: 'Direct-message flow with master-only access, rate limit, and daily quota.' },
       intent: { title: 'Intent router', description: 'Let the LLM sort messages into labels and handle each label differently.' },
     },
     bots: 'Runs on',

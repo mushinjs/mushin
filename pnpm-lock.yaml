@@ -291,6 +291,12 @@ importers:
       '@mushinjs/plugin-adapter-telegram':
         specifier: workspace:*
         version: link:../../adapters/telegram
+      '@mushinjs/plugin-agent-antigravity':
+        specifier: workspace:*
+        version: link:../../plugins/agent-antigravity
+      '@mushinjs/plugin-agent-sessions':
+        specifier: workspace:*
+        version: link:../../plugins/agent-sessions
       '@mushinjs/plugin-bots':
         specifier: workspace:*
         version: link:../../plugins/bots
@@ -453,6 +459,36 @@ importers:
       '@mushinjs/plugin-storage':
         specifier: workspace:*
         version: link:../../plugins/storage
+
+  packages/plugins/agent-antigravity:
+    devDependencies:
+      '@mushinjs/core':
+        specifier: workspace:*
+        version: link:../../core/core
+      '@mushinjs/plugin-agent-sessions':
+        specifier: workspace:*
+        version: link:../agent-sessions
+      '@mushinjs/plugin-providers':
+        specifier: workspace:*
+        version: link:../providers
+      '@mushinjs/plugin-storage':
+        specifier: workspace:*
+        version: link:../storage
+
+  packages/plugins/agent-sessions:
+    devDependencies:
+      '@mushinjs/core':
+        specifier: workspace:*
+        version: link:../../core/core
+      '@mushinjs/plugin-flows':
+        specifier: workspace:*
+        version: link:../flows
+      '@mushinjs/plugin-providers':
+        specifier: workspace:*
+        version: link:../providers
+      '@mushinjs/plugin-storage':
+        specifier: workspace:*
+        version: link:../storage
 
   packages/plugins/bots:
     dependencies:
@@ -2330,6 +2366,7 @@ packages:
   dts-resolver@3.0.0:
     resolution: {integrity: sha512-1T1f+z+4tl9XD+m+0HBgWoL/nm0bOIffyWaUuUSBlFg/86IWvfx+wjNaO/ybU0AJzG9/Mi5hBUgGV6zCmWEN7Q==}
     engines: {node: ^22.18.0 || >=24.0.0}
+    deprecated: 'Deprecated: oxc-resolver now has a built-in .d.ts resolver. Use ResolverFactory#resolveDtsSync from oxc-resolver >= 11.25.0 instead. See https://github.com/sxzz/dts-resolver#migration'
     peerDependencies:
       oxc-resolver: '>=11.0.0'
     peerDependenciesMeta:

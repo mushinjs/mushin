@@ -71,6 +71,8 @@ export function defaultConfig(): InstanceConfig {
     plugins: [
       { id: 'server', package: '@cordisjs/plugin-server', config: { host: '127.0.0.1', port: DEFAULT_PORT } },
       { id: 'storage', package: '@mushinjs/plugin-storage', config: {} },
+      { id: 'agent-sessions', package: '@mushinjs/plugin-agent-sessions', config: {} },
+      { id: 'agent-antigravity', package: '@mushinjs/plugin-agent-antigravity', config: {} },
       { id: 'database', package: '@mushinjs/plugin-database', config: {} },
       { id: 'providers', package: '@mushinjs/plugin-providers', config: {} },
       { id: 'provider-openai', package: '@mushinjs/plugin-provider-openai', config: {} },

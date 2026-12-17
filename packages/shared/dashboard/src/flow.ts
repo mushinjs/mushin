@@ -181,6 +181,24 @@ export const flowTemplates: FlowTemplate[] = [
     ],
   },
   {
+    id: 'agentSafe',
+    nodes: [
+      { id: 'trigger', type: 'trigger.message', config: { when: 'private' } },
+      { id: 'guard', type: 'logic.permission', config: { allow: ['master'] } },
+      { id: 'limit', type: 'logic.rateLimit', config: { limit: 5, seconds: 60, per: 'user' } },
+      { id: 'quota', type: 'logic.dailyQuota', config: { times: 50, per: 'user' } },
+      { id: 'agent', type: 'agent.chat', config: { agentId: 'antigravity', sessionScope: 'user', permissionPolicy: 'deny-all' } },
+      { id: 'reply', type: 'action.reply', inputs: { text: '{{agent.reply}}' } },
+    ],
+    edges: [
+      { source: 'trigger', sourceHandle: 'exec:next', target: 'guard', targetHandle: 'exec' },
+      { source: 'guard', sourceHandle: 'exec:allow', target: 'limit', targetHandle: 'exec' },
+      { source: 'limit', sourceHandle: 'exec:ok', target: 'quota', targetHandle: 'exec' },
+      { source: 'quota', sourceHandle: 'exec:ok', target: 'agent', targetHandle: 'exec' },
+      { source: 'agent', sourceHandle: 'exec:next', target: 'reply', targetHandle: 'exec' },
+    ],
+  },
+  {
     id: 'intent',
     nodes: [
       { id: 'trigger', type: 'trigger.message', config: { when: 'mention' } },

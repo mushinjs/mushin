@@ -45,6 +45,8 @@
     "vite": "catalog:",
     "ws": "catalog:",
     "@mushinjs/plugin-storage": "workspace:*",
+    "@mushinjs/plugin-agent-sessions": "workspace:*",
+    "@mushinjs/plugin-agent-antigravity": "workspace:*",
     "@mushinjs/plugin-database": "workspace:*",
     "@mushinjs/plugin-providers": "workspace:*",
     "@mushinjs/plugin-provider-openai": "workspace:*",

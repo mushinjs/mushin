@@ -67,8 +67,12 @@ async function context() {
 }
 
 async function setup(...events: AgentEvent[]) {
+  return setupWithConfig({}, ...events)
+}
+
+async function setupWithConfig(config: ConstructorParameters<typeof AgentSessionsService>[1], ...events: AgentEvent[]) {
   const ctx = await context()
-  const fiber = await ctx.plugin(AgentSessionsService)
+  const fiber = await ctx.plugin(AgentSessionsService, config)
   const service = ctx.agentSessions
   const agent = client(...events)
   const dispose = service.registerClient(agent)
@@ -195,7 +199,140 @@ describe('agent identity and recovery', () => {
   })
 })
 
+describe('idle sessions', () => {
+  it('does not close a sleeping session again when acquisition is aborted', async () => {
+    const { agent, run } = await setupWithConfig({ idleTimeoutMs: 10 })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await run()
+    await vi.advanceTimersByTimeAsync(10)
+    expect(agent.closeSession).toHaveBeenCalledOnce()
+    await expect(run({ signal: AbortSignal.abort() })).rejects.toMatchObject({ name: 'AbortError' })
+    await vi.advanceTimersByTimeAsync(10)
+    expect(agent.closeSession).toHaveBeenCalledOnce()
+  })
+
+  it('disables the global cap and idle timer when configured with zero', async () => {
+    const { service, agent } = await setupWithConfig({ defaultMaxConcurrentTurns: 0, idleTimeoutMs: 0 })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const streams = Array.from({ length: 5 }, (_, i) =>
+      service.sendTurn({ ...turn, key: { ...key, userId: String(i) } }))
+    await Promise.all(streams.map(stream => stream.next()))
+    expect(agent.send).toHaveBeenCalledTimes(5)
+    await Promise.all(streams.map(stream => stream.next()))
+    expect(vi.getTimerCount()).toBe(0)
+    expect(agent.closeSession).not.toHaveBeenCalled()
+  })
+
+  it('closes an idle session without forgetting it and waits for close before resuming', async () => {
+    const { ctx, service, agent, run } = await setupWithConfig({ idleTimeoutMs: 100 })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const closing = gate()
+    agent.closeSession.mockImplementationOnce(() => closing.wait)
+    await run()
+    const record = await service.getMapping(key)
+    await vi.advanceTimersByTimeAsync(99)
+    expect(agent.closeSession).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(agent.closeSession).toHaveBeenCalledExactlyOnceWith('ext-1')
+    expect(await service.getMapping(key)).toEqual(record)
+    expect(await ctx.storage.get('agent-sessions/mappings')).toEqual([record])
+    const queued = vi.fn()
+    const next = run({ onQueued: queued })
+    expect(queued).toHaveBeenCalledWith(1)
+    expect(agent.resumeSession).not.toHaveBeenCalled()
+    closing.open()
+    expect(await next).toEqual([completed])
+    expect(agent.resumeSession).toHaveBeenCalledExactlyOnceWith('ext-1', expect.objectContaining({ cwd: record!.cwd }))
+    expect(agent.createSession).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not sleep during a turn or after reset, invalidation or disposal', async () => {
+    const { service, agent, run, restart } = await setupWithConfig({ idleTimeoutMs: 10 })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await run()
+    const stream = service.sendTurn(turn)
+    await stream.next()
+    await vi.advanceTimersByTimeAsync(20)
+    expect(agent.closeSession).not.toHaveBeenCalled()
+    await stream.next()
+    await service.resetSession(key)
+    await run()
+    await service.invalidateSession(key)
+    await run()
+    await restart()
+    expect(vi.getTimerCount()).toBe(0)
+    expect(agent.closeSession).toHaveBeenCalledExactlyOnceWith('ext-1')
+  })
+})
+
 describe('session queue and streaming', () => {
+  it('limits turns across four users to two active streams', async () => {
+    const { agent, run } = await setupWithConfig({ defaultMaxConcurrentTurns: 2, idleTimeoutMs: 0 })
+    const firstPair = gate()
+    const hold = gate()
+    let running = 0
+    let peak = 0
+    agent.send.mockImplementation(async function* () {
+      peak = Math.max(peak, ++running)
+      if (running === 2) firstPair.open()
+      yield { type: 'text_delta', text: 'ok' }
+      await hold.wait
+      running--
+      yield completed
+    })
+    const queued = vi.fn()
+    const turns = ['1', '2', '3', '4'].map(userId => run({ key: { ...key, userId }, onQueued: queued }))
+    await firstPair.wait
+    expect(queued.mock.calls).toEqual([[1], [2]])
+    hold.open()
+    for (const events of await Promise.all(turns)) expect(events.at(-1)).toEqual(completed)
+    expect(peak).toBe(2)
+    expect(running).toBe(0)
+    expect(agent.send).toHaveBeenCalledTimes(4)
+  })
+
+  it('rejects an expired turn before it joins the global queue', async () => {
+    const queue = new SessionQueue(1)
+    const release = await queue.acquire('a')
+    const onQueued = vi.fn()
+    const expired = queue.acquire('b', { queueTimeoutMs: 0, onQueued })
+    release()
+    await expect(expired).rejects.toMatchObject({
+      code: 'queue_timeout', message: 'Timed out waiting for an available turn slot',
+    })
+    expect(onQueued).not.toHaveBeenCalled()
+    expect(queue.isBusy('b')).toBe(false)
+  })
+
+  it('shares the timeout across both queues and removes cancelled global waiters in FIFO order', async () => {
+    vi.useFakeTimers()
+    const queue = new SessionQueue(1)
+    const release = await queue.acquire('a')
+    const order: string[] = []
+    const task = (name: string) => async () => order.push(name)
+    const hold = gate()
+    const first = queue.enqueue('b', () => hold.wait)
+    const timeout = queue.enqueue('a', task('expired'), { queueTimeoutMs: 10 })
+    const abort = new AbortController()
+    const cancelled = queue.enqueue('c', task('cancelled'), { signal: abort.signal })
+    const second = queue.enqueue('d', task('d'))
+    abort.abort()
+    await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' })
+    await vi.advanceTimersByTimeAsync(6)
+    release()
+    const timedOut = expect(timeout).rejects.toMatchObject({
+      code: 'queue_timeout', message: 'Timed out waiting for an available turn slot',
+    })
+    await vi.advanceTimersByTimeAsync(4)
+    await timedOut
+    const third = queue.enqueue('c', task('c'))
+    const fourth = queue.enqueue('a', task('a'))
+    hold.open()
+    await Promise.all([first, second, third, fourth])
+    expect(order).toEqual(['d', 'c', 'a'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('limits waiters, removes aborted and timed out turns, and frees their positions', async () => {
     vi.useFakeTimers()
     const queue = new SessionQueue()
@@ -209,7 +346,9 @@ describe('session queue and streaming', () => {
     await expect(queue.enqueue('a', skipped, { maxQueue: 2 })).rejects.toMatchObject({ code: 'queue_full' })
     abort.abort('stopped')
     await expect(first).rejects.toMatchObject({ name: 'AbortError' })
-    const timedOut = expect(second).rejects.toMatchObject({ code: 'queue_timeout' })
+    const timedOut = expect(second).rejects.toMatchObject({
+      code: 'queue_timeout', message: 'Timed out waiting for this session',
+    })
     await vi.advanceTimersByTimeAsync(10)
     await timedOut
     const third = queue.enqueue('a', async () => 3, { maxQueue: 1, onQueued })

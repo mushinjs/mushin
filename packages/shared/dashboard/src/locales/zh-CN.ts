@@ -925,6 +925,7 @@ const zhCN: typeof en = {
       blank: { title: '空白', description: '一张空画布。' },
       keyword: { title: '关键词回复', description: '消息包含关键词时发送固定回复。' },
       llm: { title: '问大模型', description: '把提及机器人的消息交给大模型，并回复它的回答。' },
+      agentSafe: { title: '私人外部 Agent 助手', description: '仅私聊触发，内置本人白名单、限频和每日次数保护，安全接入 Antigravity 等外部 Agent。' },
       intent: { title: '意图分流', description: '让大模型给消息分类，每个类别分别处理。' },
     },
     bots: '运行于',
