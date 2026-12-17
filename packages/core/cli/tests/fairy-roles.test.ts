@@ -34,7 +34,7 @@ describe('Fairy helpers', () => {
     const [main, child, report, after] = llm.requests.slice(start)
     expect(toolNames(main)).toContain(DELEGATE_TOOL)
     const delegate = main.tools.find((tool: any) => tool.function.name === DELEGATE_TOOL).function
-    expect(delegate.parameters.properties.role.enum).toEqual(['debug', 'setup', 'builder', 'developer'])
+    expect(delegate.parameters.properties.role.enum).toEqual(['debug', 'setup', 'builder', 'developer', 'antigravity'])
     // Without the Terminal plugin the developer cannot work; the listing says what to turn on.
     expect(delegate.description).toContain('- developer (not available yet: turn on @mushinjs/plugin-terminal first (plugins__enable), after asking the user)')
     // The helper has its own prompt and tools: read-only ones and the report, never delegation.
@@ -110,7 +110,7 @@ describe('Fairy helpers', () => {
 
   it('lists the roles with their tools, and takes roles from plugins', async () => {
     const roles = await app.call<any[]>('fairy.roles.list')
-    expect(roles.map((role) => role.id)).toEqual(['debug', 'setup', 'builder', 'developer'])
+    expect(roles.map((role) => role.id)).toEqual(['debug', 'setup', 'builder', 'developer', 'antigravity'])
     // The developer writes files, which needs the Terminal plugin; without it Fairy does not offer that helper.
     expect(roles.find((role) => role.id === 'developer')).toMatchObject({ ready: false, needs: ['files.write', 'files.edit', 'plugins.new'] })
     const builder = roles.find((role) => role.id === 'builder')

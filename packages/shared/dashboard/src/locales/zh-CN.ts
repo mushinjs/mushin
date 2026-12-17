@@ -2171,6 +2171,7 @@ const zhCN: typeof en = {
       setup: '安装对接',
       builder: '流程搭建',
       developer: '插件开发',
+      antigravity: 'Antigravity',
     },
     status: {
       running: '进行中',
@@ -2280,6 +2281,7 @@ const zhCN: typeof en = {
       terminal_processes: '后台命令',
     },
     names: {
+      antigravity_permission: '执行需要授权的操作',
       bots_send: '用机器人发消息',
       bots_sandbox: '在沙盒里和机器人对话',
       bots_tryCommand: '检查指令能否匹配',

@@ -71,6 +71,16 @@ export interface TaskReport {
   next?: string
 }
 
+/** Antigravity supplies its own prompt and tools through the local CLI. */
+export const ANTIGRAVITY_ROLE: FairyRole = {
+  id: 'antigravity',
+  name: 'Antigravity',
+  description: 'Delegate workspace inspection or coding tasks to the local Antigravity CLI over ACP. It works in an isolated workspace for this conversation.',
+  instructions: '',
+  tools: {},
+  source: 'builtin',
+}
+
 export const BUILTIN_ROLES: RoleDefinition[] = [
   {
     id: 'debug',

@@ -577,6 +577,9 @@ importers:
       '@mushinjs/core':
         specifier: workspace:*
         version: link:../../core/core
+      '@mushinjs/plugin-agent-sessions':
+        specifier: workspace:*
+        version: link:../agent-sessions
       '@mushinjs/plugin-providers':
         specifier: workspace:*
         version: link:../providers

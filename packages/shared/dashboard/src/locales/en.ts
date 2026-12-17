@@ -2170,6 +2170,7 @@ export default {
       setup: 'Setup',
       builder: 'Builder',
       developer: 'Developer',
+      antigravity: 'Antigravity',
     },
     status: {
       running: 'Working',
@@ -2279,6 +2280,7 @@ export default {
       terminal_processes: 'background commands',
     },
     names: {
+      antigravity_permission: 'perform a restricted action',
       bots_send: 'Send as bot',
       bots_sandbox: 'Chat with bot in sandbox',
       bots_tryCommand: 'Check if a command matches',
