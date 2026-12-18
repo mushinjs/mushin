@@ -91,6 +91,7 @@ function quoteToFairy(record: MessageRecord) {
 // ---- the channel list: the sandbox on top, then chats with messages, then the account's other friends and groups ----
 
 interface Entry {
+  avatar?: string
   key: string
   type: 'group' | 'private'
   id: string
@@ -149,7 +150,7 @@ const shown = computed(() => {
 const current = computed(() => (selected.value === SANDBOX_KEY ? sandboxEntry.value : entries.value.find((entry) => entry.key === selected.value)))
 
 const label = (entry: Entry) => entry.remark ?? entry.name ?? entry.id
-const entryAvatar = (entry: Entry) => avatarOf(entry.type === 'group' ? 'group' : 'user', entry.id)
+const entryAvatar = (entry: Entry) => entry.avatar ?? avatarOf(entry.type === 'group' ? 'group' : 'user', entry.id)
 
 function senderName(record: MessageRecord) {
   if (record.direction === 'in' && record.user.id === SANDBOX_ID) return t('live.sandboxUser')
@@ -158,7 +159,7 @@ function senderName(record: MessageRecord) {
 
 function senderAvatar(record: MessageRecord) {
   if (record.direction === 'out') return bot.value?.selfAvatar
-  return avatarOf('user', record.user.id)
+  return record.user.avatar ?? avatarOf('user', record.user.id)
 }
 
 async function loadChannels() {
@@ -206,7 +207,8 @@ const off = on('bots/message', (record: MessageRecord) => {
   if (record.botId !== props.botId) return
   const k = key(record.channel)
   const existing = channels.value.find((channel) => key(channel) === k)
-  const summary = { ...record.channel, name: record.channel.name ?? existing?.name, lastAt: record.timestamp, lastText: segmentsText(record.segments).slice(0, 80) }
+  const avatar = record.channel.type === 'private' && record.direction === 'in' ? record.user.avatar : undefined
+  const summary = { ...record.channel, name: record.channel.name ?? existing?.name, avatar: avatar ?? existing?.avatar, lastAt: record.timestamp, lastText: segmentsText(record.segments).slice(0, 80) }
   channels.value = [summary, ...channels.value.filter((channel) => key(channel) !== k)]
   if (!selected.value) selected.value = k
   if (k === selected.value) {

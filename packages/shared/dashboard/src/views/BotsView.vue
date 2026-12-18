@@ -12,7 +12,7 @@ import PageHeader from '../components/PageHeader.vue'
 import { featureState, refreshPluginRegistry } from '../features'
 import BotActivity from '../components/runs/BotActivity.vue'
 import { botRef, startRefDrag } from '../components/fairy/refs'
-import { avatarColor, initial } from '../botAvatar'
+import { accountLabel, avatarColor, initial } from '../botAvatar'
 import { useDataStore } from '../stores/data'
 import type { AppPlugin, Bot, CatalogEntry } from '../types'
 import { localize } from '../utils'
@@ -112,11 +112,11 @@ const shown = computed(() => {
   return data.bots.filter((bot) => {
     if (filter.value !== 'all' && stateOf(bot) !== filter.value) return false
     if (!text) return true
-    return [bot.name, bot.selfName, bot.selfId].some((value) => value?.toLowerCase().includes(text))
+    return [bot.name, bot.selfName, bot.selfAccount, bot.selfId].some((value) => value?.toLowerCase().includes(text))
   })
 })
 
-const account = (bot: Bot) => (bot.selfName ? `${bot.selfName} · ${bot.selfId}` : bot.selfId ?? t('bots.notLoggedIn'))
+const account = (bot: Bot) => accountLabel(bot) || t('bots.notLoggedIn')
 const open = (bot: Bot) => router.push(`/bots/${bot.id}`)
 </script>
 

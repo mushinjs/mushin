@@ -3,6 +3,7 @@ import { Tag } from '@mushinjs/ui'
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { call } from '../../api'
+import { accountLabel } from '../../botAvatar'
 import { useDataStore } from '../../stores/data'
 import { useFairyStore } from '../../stores/fairy'
 import { useFairySceneStore } from '../../stores/fairyScene'
@@ -64,10 +65,10 @@ function botState(bot: Bot) {
 
 const attachGroups = computed(() => {
   const bots: PaletteItem[] = data.bots
-    .filter((bot) => matches(bot.name, bot.id, bot.selfName, bot.selfId, bot.adapter.type))
+    .filter((bot) => matches(bot.name, bot.id, bot.selfName, bot.selfAccount, bot.selfId, bot.adapter.type))
     .slice(0, PER_GROUP)
     .map((bot) => {
-      const account = [bot.selfName, bot.selfId].filter(Boolean).join(' ')
+      const account = accountLabel(bot)
       const state = botState(bot)
       return { kind: 'ref', key: `ref:bot:${bot.id}`, name: bot.name, description: account, ref: botRef(bot, [state, account].filter(Boolean).join(' · ')), source: state }
     })

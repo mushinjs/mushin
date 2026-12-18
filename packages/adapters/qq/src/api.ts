@@ -76,7 +76,7 @@ export class QQApi {
   }
 
   /** Calls the OpenAPI; a JSON body is sent as JSON, a `FormData` body as multipart. */
-  async request<T = any>(method: string, path: string, body?: unknown, retried = false): Promise<T> {
+  async request<T = any>(method: string, path: string, body?: unknown, retried = false, signal = AbortSignal.timeout(REQUEST_TIMEOUT)): Promise<T> {
     const token = await this.accessToken()
     const headers: Record<string, string> = { authorization: `QQBot ${token}`, 'x-union-appid': this.options.appId }
     let payload: FormData | string | undefined
@@ -85,7 +85,7 @@ export class QQApi {
       headers['content-type'] = 'application/json'
       payload = JSON.stringify(body)
     }
-    const response = await fetch(`${this.endpoint}${path}`, { method, headers, body: payload, signal: AbortSignal.timeout(REQUEST_TIMEOUT) })
+    const response = await fetch(`${this.endpoint}${path}`, { method, headers, body: payload, signal })
     const text = await response.text()
     let data: any
     try {
@@ -95,7 +95,7 @@ export class QQApi {
     }
     if (response.status === 401 && !retried) {
       this.invalidate()
-      return this.request(method, path, body, true)
+      return this.request(method, path, body, true, signal)
     }
     if (!response.ok) throw new QQApiError(`${method} ${path} failed: ${describeError(response.status, data)}`, response.status, data)
     return data as T

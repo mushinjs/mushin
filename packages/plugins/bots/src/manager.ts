@@ -121,6 +121,7 @@ export interface BotStatusInfo {
   status: BotStatus
   error?: string
   selfId?: string
+  selfAccount?: string
   selfName?: string
   selfAvatar?: string
   /** An address that adds the bot to a group or server, from `bot.setInvite()`. */
@@ -336,9 +337,17 @@ export class BotManager extends Service {
 
   status(id: string): BotStatusInfo {
     const bot = this.bot(id)
-    if (bot) return { id, status: bot.status, error: bot.error, selfId: bot.selfId, selfName: bot.selfName, selfAvatar: bot.selfAvatar, invite: bot.invite }
+    const saved = this.records.find((item) => item.id === id)?.lastSelf
+    if (bot) {
+      const previous = !bot.selfId || bot.selfId === saved?.selfId ? saved : undefined
+      return {
+        id, status: bot.status, error: bot.error, invite: bot.invite,
+        selfId: bot.selfId ?? previous?.selfId, selfName: bot.selfName ?? previous?.selfName,
+        selfAvatar: bot.selfAvatar ?? previous?.selfAvatar, selfAccount: bot.selfAccount ?? previous?.selfAccount,
+      }
+    }
     const error = this.startErrors.get(id)
-    return { id, status: error ? 'error' : 'offline', error }
+    return { id, status: error ? 'error' : 'offline', error, ...saved }
   }
 
   private emitStatus(id: string) {
@@ -373,7 +382,8 @@ export class BotManager extends Service {
       // A `${NAME}` reference is not a secret: it shows where the value is.
       if (typeof config[key] === 'string' && config[key] && envReference(config[key]) === undefined) config[key] = mask(config[key])
     }
-    return { ...record, adapter: { ...record.adapter, config } }
+    const { lastSelf, ...visible } = record
+    return { ...visible, adapter: { ...record.adapter, config } }
   }
 
   describe(record: BotRecord) {
@@ -454,7 +464,11 @@ export class BotManager extends Service {
       for (const key of secrets) {
         if (isMasked(config[key])) config[key] = record.adapter.config[key]
       }
-      record.adapter = { type: patch.adapter.type, config: (await this.secureConfig(patch.adapter.type, record, this.validateAdapter(patch.adapter.type, config))).config }
+      const next = (await this.secureConfig(patch.adapter.type, record, this.validateAdapter(patch.adapter.type, config))).config
+      const old = record.adapter.config
+      const keys = patch.adapter.type === 'qq' ? ['appId', 'sandbox', 'endpoint'] : ['mode', 'url', 'path']
+      if (record.adapter.type !== patch.adapter.type || keys.some((key) => old[key] !== next[key])) delete record.lastSelf
+      record.adapter = { type: patch.adapter.type, config: next }
     }
     await this.save()
     this.logger.info('updated bot %s', this.label(record))
@@ -517,7 +531,16 @@ export class BotManager extends Service {
     const hooks: BotHooks = {
       record: (partial) => this.record(partial),
       status: (bot) => {
+        if (this.runtimes.get(id) !== runtime) return
         runtime.bot = bot
+        if (bot.status === 'online' && bot.selfId && (bot.platform === 'qq' || bot.platform === 'onebot')) {
+          const { selfName, selfAvatar, selfAccount } = this.status(id)
+          const previous = record.lastSelf
+          if (previous?.selfId !== bot.selfId || previous.selfName !== selfName || previous.selfAvatar !== selfAvatar || previous.selfAccount !== selfAccount) {
+            record.lastSelf = { selfId: bot.selfId, selfName, selfAvatar, selfAccount }
+            this.save().catch((error) => this.logger.warn('could not save bot identity: %s', error))
+          }
+        }
         // Connecting is left to the bot's own log, so a reconnect loop writes one error line here, not one per try.
         if (bot.status !== 'connecting' && bot.status !== runtime.logged && (runtime.logged || bot.status !== 'offline')) {
           runtime.logged = bot.status
@@ -1196,11 +1219,13 @@ export class BotManager extends Service {
 
   /** Channels seen recently, newest first, for the live view's channel list. */
   async channels(id: string, options: { sinceStart?: boolean } = {}) {
-    const seen = new Map<string, ChannelInfo & { lastAt: number; lastText: string }>()
+    const seen = new Map<string, ChannelInfo & { avatar?: string; lastAt: number; lastText: string }>()
     for (const record of await this.messages(id, { limit: BUFFER_SIZE, sinceStart: options.sinceStart })) {
       const key = `${record.channel.type}:${record.channel.id}`
       const text = record.segments.map((s) => (s.type === 'text' ? s.data.text : `[${s.type}]`)).join('')
-      seen.set(key, { ...record.channel, name: record.channel.name ?? seen.get(key)?.name, lastAt: record.timestamp, lastText: text.slice(0, 80) })
+      const previous = seen.get(key)
+      const avatar = record.channel.type === 'private' && record.direction === 'in' ? record.user.avatar : undefined
+      seen.set(key, { ...record.channel, name: record.channel.name ?? previous?.name, avatar: avatar ?? previous?.avatar, lastAt: record.timestamp, lastText: text.slice(0, 80) })
     }
     return [...seen.values()].sort((a, b) => b.lastAt - a.lastAt)
   }

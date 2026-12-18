@@ -39,6 +39,7 @@ export const useDataStore = defineStore('data', () => {
     bot.status = info.status
     bot.error = info.error
     bot.selfId = info.selfId
+    bot.selfAccount = info.selfAccount
     bot.selfName = info.selfName
     bot.selfAvatar = info.selfAvatar
     bot.invite = info.invite

@@ -34,7 +34,7 @@ describe('QQ official adapter over WebSocket', () => {
     botId = bot.id
     await waitFor(async () => (await app.call('bots.get', { id: botId })).status === 'online')
     const info = await app.call('bots.get', { id: botId })
-    expect(info).toMatchObject({ selfId: '9001', selfName: 'Mock QQ Bot', connection: { mode: 'ws' } })
+    expect(info).toMatchObject({ selfId: '9001', selfAccount: '4016301984', selfName: 'Mock QQ Bot', selfAvatar: 'https://thirdqq.qlogo.cn/mock/bot', connection: { mode: 'ws' } })
     expect(info.adapter.config.secret).not.toBe(SECRET)
     expect(qq.identifies[0]).toMatchObject({ token: 'QQBot tok1', shard: [0, 1] })
     expect(qq.identifies[0].intents & (1 << 25)).toBeTruthy()
@@ -47,6 +47,16 @@ describe('QQ official adapter over WebSocket', () => {
     expect(sent.body).toMatchObject({ msg_type: 0, content: 'hello', msg_id: 'msg-1', msg_seq: 1 })
     const records = await app.call<any[]>('bots.messages', { id: botId })
     expect(records.find((record) => record.direction === 'in')).toMatchObject({ channel: { type: 'group', id: 'GROUPA' }, user: { id: 'MEMBER1' } })
+    expect(records.find((record) => record.messageId === 'msg-1').user).toMatchObject({ name: '小明', avatar: 'https://thirdqq.qlogo.cn/mock/user' })
+  })
+
+  it('enriches private messages and the chat list, coalescing concurrent sender lookups', async () => {
+    for (const id of ['a', 'b']) qq.dispatch('C2C_MESSAGE_CREATE', { id, author: { user_openid: 'FRIEND' }, content: 'hi' })
+    await waitFor(async () => (await app.call<any[]>('bots.messages', { id: botId, channel: 'FRIEND' })).length === 2)
+    const messages = await app.call<any[]>('bots.messages', { id: botId, channel: 'FRIEND' })
+    for (const message of messages) expect(message.user).toEqual({ id: 'FRIEND', name: '小明', avatar: 'https://thirdqq.qlogo.cn/mock/user' })
+    expect(qq.calls.filter(call => call.path === '/v2/users/FRIEND/info')).toHaveLength(1)
+    expect(await app.call('bots.channels', { id: botId })).toContainEqual(expect.objectContaining({ id: 'FRIEND', name: '小明', avatar: 'https://thirdqq.qlogo.cn/mock/user' }))
   })
 
   it('uploads pictures to C2C chats before sending them', async () => {
@@ -83,6 +93,7 @@ describe('QQ official adapter over webhook', () => {
     botId = bot.id
     await waitFor(async () => (await app.call('bots.get', { id: botId })).status === 'online')
     expect((await app.call('bots.get', { id: botId })).connection).toEqual({ mode: 'webhook', inbound: `/qq/${botId}` })
+    expect(await app.call('bots.get', { id: botId })).toMatchObject({ selfAccount: '4016301984', selfAvatar: 'https://thirdqq.qlogo.cn/mock/bot' })
   })
 
   it('answers the callback address check', async () => {

@@ -4,6 +4,7 @@ import { computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { call } from '../api'
+import { accountLabel } from '../botAvatar'
 import BotCommands from '../components/BotCommands.vue'
 import BotConnection from '../components/BotConnection.vue'
 import BotHome from '../components/BotHome.vue'
@@ -76,7 +77,7 @@ const state = computed(() => {
   return { cls, text: t(`bots.state.${value.status}`) }
 })
 
-const account = computed(() => (bot.value?.selfName ? `${bot.value.selfName} · ${bot.value.selfId}` : bot.value?.selfId ?? t('bots.notLoggedIn')))
+const account = computed(() => accountLabel(bot.value) || t('bots.notLoggedIn'))
 
 /**
  * Back: to the overview when this page was opened from one of its tiles (the browser's back does

@@ -13,7 +13,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { call } from '../api'
 import { adapterMode, guideKey, hiddenFields, isInbound } from '../adapters'
-import { avatarColor, initial } from '../botAvatar'
+import { accountLabel, avatarColor, initial } from '../botAvatar'
 import { confetti } from '../confetti'
 import { useDataStore } from '../stores/data'
 import type { AppPlugin, Bot, CatalogEntry, Contact } from '../types'
@@ -78,10 +78,13 @@ async function onAdapterReady(id: string) {
 }
 const bot = computed(() => data.bots.find((item) => item.id === botId.value))
 const online = computed(() => bot.value?.status === 'online')
+const failedAvatar = ref<string>()
+const avatar = computed(() => bot.value?.selfAvatar !== failedAvatar.value ? bot.value?.selfAvatar : undefined)
 
 watch(show, async (visible) => {
   if (!visible) return leave()
   step.value = 'adapter'
+  failedAvatar.value = undefined
   direction.value = 'next'
   adapterType.value = data.adapters[0]?.id ?? ''
   config.value = {}
@@ -350,12 +353,12 @@ const pluginName = (pkg: string) => localize(catalog.value.find((entry) => entry
           <template v-if="online">
             <div class="account">
               <span class="avatar" :style="{ background: avatarColor(bot.id) }">
-                <img v-if="bot.selfAvatar" :src="bot.selfAvatar" alt="" referrerpolicy="no-referrer">
+                <img v-if="avatar" :src="avatar" alt="" referrerpolicy="no-referrer" @error="failedAvatar = avatar">
                 <template v-else>{{ initial(bot.selfName || bot.name) }}</template>
               </span>
               <div class="account-text">
                 <strong>{{ bot.selfName || bot.name }}</strong>
-                <span class="faint">{{ bot.selfId ? t('wizard.connectedAs', { id: bot.selfId }) : t('wizard.connected') }}</span>
+                <span class="faint">{{ bot.selfId ? t('wizard.connectedAs', { id: bot.selfAccount ?? bot.selfId }) : t('wizard.connected') }}</span>
               </div>
               <span class="pill ok"><span class="dot" />{{ t('bots.state.online') }}</span>
             </div>
@@ -435,12 +438,13 @@ const pluginName = (pkg: string) => localize(catalog.value.find((entry) => entry
       <!-- done -->
       <div v-else class="done">
         <span class="done-avatar" :style="{ background: avatarColor(botId ?? '') }">
-          <img v-if="bot?.selfAvatar" :src="bot.selfAvatar" alt="" referrerpolicy="no-referrer">
+          <img v-if="avatar" :src="avatar" alt="" referrerpolicy="no-referrer" @error="failedAvatar = avatar">
           <template v-else>{{ initial(bot?.name ?? name) }}</template>
           <span class="done-badge"><AdapterIcon :adapter="adapter" :size="14" /></span>
           <span class="done-ring" aria-hidden="true" />
         </span>
         <h2>{{ t('wizard.doneTitle', { name: bot?.name ?? name }) }}</h2>
+        <span v-if="bot?.selfId && ['qq', 'onebot'].includes(adapterType)" class="faint">{{ accountLabel(bot) }}</span>
         <span class="pill" :class="state.cls"><span class="dot" />{{ state.text }}</span>
         <p class="faint">
           {{ online ? t('wizard.doneOnline') : t('wizard.doneLater') }}
@@ -764,6 +768,7 @@ p.faint {
   flex: 1;
   flex-direction: column;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .avatar,
@@ -903,6 +908,7 @@ p.faint {
   gap: 10px;
   padding: 24px 0 8px;
   text-align: center;
+  overflow-wrap: anywhere;
 }
 
 .done-avatar {
@@ -926,6 +932,7 @@ p.faint {
 }
 
 .done-badge {
+  color: var(--primary);
   position: absolute;
   right: -2px;
   bottom: -2px;

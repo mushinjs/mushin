@@ -8,7 +8,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { call } from '../api'
-import { avatarColor, initial } from '../botAvatar'
+import { accountLabel, avatarColor, initial } from '../botAvatar'
 import { useFairyStore } from '../stores/fairy'
 import { useDataStore } from '../stores/data'
 import { themeMode, useTheme } from '../theme'
@@ -98,7 +98,7 @@ const all = computed<Result[]>(() => {
       run: () => (themeMode.value = isDark.value ? 'light' : 'dark'),
     },
     ...data.bots.map((bot): Result => ({
-      key: `bot:${bot.id}`, group: g.bot, label: bot.name, sub: bot.selfId ? `${bot.selfName ?? ''} ${bot.selfId}`.trim() : undefined,
+      key: `bot:${bot.id}`, group: g.bot, label: bot.name, sub: accountLabel(bot) || undefined,
       avatar: { id: bot.id, name: bot.name, src: bot.selfAvatar }, words: bot.id, run: go(`/bots/${bot.id}`),
     })),
     ...flows.value.map((flow): Result => ({

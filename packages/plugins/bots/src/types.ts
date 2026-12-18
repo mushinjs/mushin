@@ -10,6 +10,8 @@ export interface BotPluginEntry {
 }
 
 export interface BotRecord {
+  /** Last known display identity, independent of the running connection. */
+  lastSelf?: { selfId: string; selfName?: string; selfAvatar?: string; selfAccount?: string }
   id: string
   name: string
   enabled: boolean

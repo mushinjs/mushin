@@ -82,6 +82,7 @@ export interface ChannelInfo {
 export interface UserInfo {
   id: string
   name?: string
+  avatar?: string
   /** The sender's role in a group chat, when the platform reports it. */
   role?: 'owner' | 'admin' | 'member'
 }

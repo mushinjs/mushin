@@ -170,6 +170,8 @@ export class Bot extends Service {
   status: BotStatus = 'offline'
   error?: string
   selfId?: string
+  /** Public account number when different from the protocol id. */
+  selfAccount?: string
   selfName?: string
   /** The account's picture, as a URL the dashboard can load; adapters set it when the platform has one. */
   selfAvatar?: string
@@ -214,8 +216,9 @@ export class Bot extends Service {
     this.hooks.status(this)
   }
 
-  setSelf(id: string, name?: string, avatar?: string) {
+  setSelf(id: string, name?: string, avatar?: string, account?: string) {
     this.selfId = id
+    this.selfAccount = account
     this.selfName = name
     this.selfAvatar = avatar
     this.hooks.status(this)

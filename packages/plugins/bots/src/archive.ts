@@ -21,6 +21,7 @@ export interface MessageRow {
   fromGroup: string
   userId: string
   userName: string
+  userAvatar: string
   userRole: string
   /** Plain text, for searching. */
   text: string
@@ -44,6 +45,7 @@ export function toRow(record: MessageRecord): MessageRow {
     fromGroup: record.channel.fromGroup ?? '',
     userId: record.user.id,
     userName: record.user.name ?? '',
+    userAvatar: record.user.avatar ?? '',
     userRole: record.user.role ?? '',
     text: segmentsToText(record.segments ?? []),
     segments: record.segments ?? [],
@@ -70,6 +72,7 @@ export function fromRow(row: MessageRow): MessageRecord {
     user: {
       id: row.userId,
       ...(row.userName ? { name: row.userName } : {}),
+      ...(row.userAvatar ? { avatar: row.userAvatar } : {}),
       ...(row.userRole ? { role: row.userRole as 'owner' | 'admin' | 'member' } : {}),
     },
     segments: row.segments ?? [],
@@ -113,6 +116,7 @@ export class MessageArchive {
       fromGroup: 'string',
       userId: 'string',
       userName: 'string',
+      userAvatar: 'text',
       userRole: 'string',
       text: 'text',
       segments: 'json',

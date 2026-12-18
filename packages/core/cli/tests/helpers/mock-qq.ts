@@ -11,6 +11,7 @@ export async function startMockQQ() {
   const identifies: any[] = []
   const sockets = new Set<WebSocket>()
   let counter = 0
+  const self = { id: '9001', username: 'Mock QQ Bot', avatar: 'http://thirdqq.qlogo.cn/mock/bot', share_url: 'https://qun.qq.com/robot?robot_uin=4016301984&robot_appid=123' }
 
   const read = (req: IncomingMessage) => new Promise<string>((resolve) => {
     let body = ''
@@ -36,7 +37,10 @@ export async function startMockQQ() {
     }
     calls.push({ method: req.method!, path, body: body ? JSON.parse(body) : undefined, auth: req.headers.authorization })
     if (path === '/gateway') return json(200, { url: `ws://127.0.0.1:${port}/websocket` })
-    if (path === '/users/@me') return json(200, { id: '9001', username: 'Mock QQ Bot' })
+    if (path === '/users/@me') return json(200, self)
+    if (path === '/v2/users/FRIEND/info' || path === '/v2/users/MEMBER1/info') {
+      return json(200, { username: '小明', avatar: 'http://thirdqq.qlogo.cn/mock/user' })
+    }
     if (path.endsWith('/files')) return json(200, { file_uuid: 'u1', file_info: 'info-1', ttl: 0 })
     if (path.endsWith('/messages')) return json(200, { id: `sent-${calls.length}`, timestamp: 1 })
     json(404, { code: 11241, message: 'not found' })
@@ -63,6 +67,7 @@ export async function startMockQQ() {
   return {
     url: `http://127.0.0.1:${port}`,
     calls,
+    self,
     identifies,
     /** Sends a dispatch event to every connected gateway client. */
     dispatch(t: string, d: unknown, id?: string) {

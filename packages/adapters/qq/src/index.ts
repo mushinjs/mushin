@@ -6,6 +6,7 @@ import { QQApi } from './api'
 import { QQBinder } from './bind'
 import { decodeEvent, decodeMessage, QQ_SEGMENTS } from './message'
 import { QQSender } from './sender'
+import { QQProfiles, selfProfile } from './profiles'
 import { signChallenge, verifyRequest, webhookKey } from './signature'
 
 export * from './api'
@@ -104,22 +105,36 @@ const FATAL_CLOSE: Record<number, string> = {
 const NEW_SESSION = new Set([4006, 4007, 4008, 4009])
 
 /** Hands a dispatched event to the bot: messages to `receive`, the rest to `dispatchEvent`. */
-function dispatch(ctx: Context, sender: QQSender, type: string, d: any, eventId?: string) {
+function createDispatcher(ctx: Context, sender: QQSender, api: QQApi) {
   const logger = ctx.logger('qq')
-  const message = decodeMessage(type, d, ctx.bot.selfId, sender.references)
-  if (message) {
-    sender.track(message.channel, { msgId: message.messageId, dmsGuild: message.dmsGuild })
+  const profiles = new QQProfiles(api)
+  const pending = new Map<string, Promise<void>>()
+  ctx.effect(() => () => pending.clear(), 'qq profile lookups')
+  return (type: string, d: any, eventId?: string) => {
+    const message = decodeMessage(type, d, ctx.bot.selfId, sender.references)
+    if (!message) {
+      const event = decodeEvent(type, d, eventId)
+      if (event.channel && eventId) sender.track(event.channel, { eventId })
+      ctx.bot.dispatchEvent(event)
+      return
+    }
+    // Look up different senders in parallel, preserving arrival order within each chat.
+    const key = `${message.channel.type}:${message.channel.id}`
     const { dmsGuild: _, ...incoming } = message
-    ctx.bot.receive(incoming).catch((error) => logger.warn('failed to handle message: %s', error))
-    return
+    const lookup = profiles.enrich(incoming, type, d.author).catch(() => undefined)
+    const ready = Promise.all([pending.get(key), lookup]).then(() => {
+      if (!pending.has(key)) return
+      sender.track(message.channel, { msgId: message.messageId, dmsGuild: message.dmsGuild })
+      ctx.bot.receive(incoming).catch((error) => logger.warn('failed to handle message: %s', error))
+      if (pending.get(key) === ready) pending.delete(key)
+    })
+    pending.set(key, ready)
   }
-  const event = decodeEvent(type, d, eventId)
-  if (event.channel && eventId) sender.track(event.channel, { eventId })
-  ctx.bot.dispatchEvent(event)
 }
 
 /** WebSocket mode: identify at the gateway, keep a heartbeat, resume after a drop. */
 function startGateway(ctx: Context, config: AdapterConfig, api: QQApi, sender: QQSender) {
+  const dispatch = createDispatcher(ctx, sender, api)
   const logger = ctx.logger('qq')
   let socket: WebSocket | undefined
   let heartbeat: NodeJS.Timeout | undefined
@@ -184,15 +199,18 @@ function startGateway(ctx: Context, config: AdapterConfig, api: QQApi, sender: Q
             session = { id: String(payload.d?.session_id), seq }
             delay = RECONNECT_MIN
             const user = payload.d?.user ?? {}
-            if (user.id) ctx.bot.setSelf(String(user.id), user.username, user.avatar || undefined)
-            logger.info('logged in as %s (%s)', user.username ?? 'unknown', user.id ?? '?')
+            if (user.id) ctx.bot.setSelf(String(user.id), user.username)
+            const me = await selfProfile(api, { ...user, id: user.id ?? config.appId })
+            if (stopped || socket !== current || current.readyState !== WebSocket.OPEN) return
+            ctx.bot.setSelf(me.id, me.name, me.avatar, me.account)
+            logger.info('logged in as %s (%s)', me.name ?? 'unknown', me.id)
             ctx.bot.setStatus('online')
           } else if (payload.t === 'RESUMED') {
             delay = RECONNECT_MIN
             logger.info('session resumed')
             ctx.bot.setStatus('online')
           } else if (payload.t) {
-            dispatch(ctx, sender, String(payload.t), payload.d, payload.id ? String(payload.id) : undefined)
+            dispatch(String(payload.t), payload.d, payload.id ? String(payload.id) : undefined)
           }
           return
         }
@@ -242,6 +260,7 @@ const inboundPath = (config: AdapterConfig, botId: string) => config.path || `/q
  * event signed with Ed25519; Mushin answers with an ACK (op 12).
  */
 function startWebhook(ctx: Context, config: AdapterConfig, api: QQApi, sender: QQSender) {
+  const dispatch = createDispatcher(ctx, sender, api)
   const logger = ctx.logger('qq')
   const path = inboundPath(config, ctx.bot.id)
   let stopped = false
@@ -260,10 +279,10 @@ function startWebhook(ctx: Context, config: AdapterConfig, api: QQApi, sender: Q
     if (ctx.bot.status !== 'error') ctx.bot.setStatus('connecting')
     try {
       await api.accessToken()
-      const me = await api.request('GET', '/users/@me').catch(() => undefined)
+      const me = await selfProfile(api, { id: ctx.bot.record.lastSelf?.selfId ?? config.appId })
       if (stopped) return
-      ctx.bot.setSelf(String(me?.id ?? config.appId), me?.username, me?.avatar || undefined)
-      logger.info('logged in as %s; events are posted to %s', me?.username ?? config.appId, path)
+      ctx.bot.setSelf(me.id, me.name, me.avatar, me.account)
+      logger.info('logged in as %s; events are posted to %s', me.name ?? config.appId, path)
       ctx.bot.setStatus('online')
     } catch (error: any) {
       if (stopped) return
@@ -297,7 +316,7 @@ function startWebhook(ctx: Context, config: AdapterConfig, api: QQApi, sender: Q
       return
     }
     res.json({ op: 12, d: 0 })
-    if (payload.op === 0 && payload.t) dispatch(ctx, sender, String(payload.t), payload.d, payload.id ? String(payload.id) : undefined)
+    if (payload.op === 0 && payload.t) dispatch(String(payload.t), payload.d, payload.id ? String(payload.id) : undefined)
   })
 
   ctx.effect(() => () => {

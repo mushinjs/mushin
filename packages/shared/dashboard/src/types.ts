@@ -216,6 +216,7 @@ export interface Bot {
   status: BotStatus
   error?: string
   selfId?: string
+  selfAccount?: string
   selfName?: string
   selfAvatar?: string
   /** An address that adds the bot to a group or server. */
@@ -259,6 +260,7 @@ export interface BotStatusInfo {
   status: BotStatus
   error?: string
   selfId?: string
+  selfAccount?: string
   selfName?: string
   selfAvatar?: string
   invite?: string
@@ -380,7 +382,7 @@ export interface MessageRecord {
   messageId?: string
   direction: 'in' | 'out'
   channel: ChannelInfo
-  user: { id: string; name?: string }
+  user: { id: string; name?: string; avatar?: string }
   segments: Segment[]
   timestamp: number
   replyTo?: string
@@ -390,6 +392,7 @@ export interface MessageRecord {
 }
 
 export interface ChannelSummary extends ChannelInfo {
+  avatar?: string
   lastAt: number
   lastText: string
 }

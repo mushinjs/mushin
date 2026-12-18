@@ -1,3 +1,9 @@
+import type { Bot } from './types'
+
+export function accountLabel(bot?: Bot) {
+  return [bot?.selfName, bot?.selfAccount ?? bot?.selfId].filter(Boolean).join(' · ')
+}
+
 /**
  * A bot without a picture of its own (not logged in yet, or its platform has none) shows a coloured
  * initial, the same colour every time for a bot, wherever it is shown.
