@@ -106,7 +106,7 @@ const NEW_SESSION = new Set([4006, 4007, 4008, 4009])
 /** Hands a dispatched event to the bot: messages to `receive`, the rest to `dispatchEvent`. */
 function dispatch(ctx: Context, sender: QQSender, type: string, d: any, eventId?: string) {
   const logger = ctx.logger('qq')
-  const message = decodeMessage(type, d, ctx.bot.selfId)
+  const message = decodeMessage(type, d, ctx.bot.selfId, sender.references)
   if (message) {
     sender.track(message.channel, { msgId: message.messageId, dmsGuild: message.dmsGuild })
     const { dmsGuild: _, ...incoming } = message

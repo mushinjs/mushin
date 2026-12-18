@@ -1,7 +1,7 @@
 import type { ChannelInfo, Segment } from '@mushinjs/core'
 import { mediaSource } from '@mushinjs/plugin-bots'
 import type { QQApi } from './api'
-import { type ChatKind, chatKind, FILE_TYPES, splitOutgoing } from './message'
+import { type ChatKind, chatKind, FILE_TYPES, QQReferences, splitOutgoing } from './message'
 
 /** QQ accepts a passive reply (one that names the message or event it answers) for this long. */
 const PASSIVE_WINDOW = 5 * 60_000
@@ -19,6 +19,7 @@ interface Recent {
  * answers to that message with `msg_seq`, which QQ needs to tell them apart.
  */
 export class QQSender {
+  readonly references = new QQReferences()
   private recent = new Map<string, Recent>()
   private seq = new Map<string, number>()
   /** Guild members' DM sessions, by user id; sending a DM needs the session's guild. */
@@ -70,6 +71,7 @@ export class QQSender {
     if (kind === 'group' || kind === 'c2c') {
       const send = async (body: Record<string, any>) => {
         const result = await this.api.request('POST', `${base}/messages`, { ...body, ...passive, msg_seq: this.nextSeq(passive.msg_id ?? passive.event_id) })
+        if (result?.id) this.references.remember(channel, result.message_scene, String(result.id))
         if (result?.id) ids.push(String(result.id))
       }
       if (parts.markdown !== undefined) await send({ msg_type: 2, markdown: { content: parts.markdown } })

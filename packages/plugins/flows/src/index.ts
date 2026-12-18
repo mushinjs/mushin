@@ -922,6 +922,7 @@ export class FlowService extends Service {
       call: (action, params) => bot.call(action, params),
       send: (channel, content) => bot.send(channel, content),
       history: this.historyOf(bot.id),
+      quote: (channel, id, cachedOnly) => bot.quote(channel, id, cachedOnly),
       media: (segment, options) => bot.media(segment, options),
     }
   }
@@ -931,12 +932,13 @@ export class FlowService extends Service {
     return async (channel, limit) => {
       const records = await this.home.get('bots')?.messages(botId, { channel: channel.id, limit: Math.min(limit * 3, 500), ...(until ? { before: until + 1 } : {}) }) ?? []
       return records
-        .filter((record) => record.channel.type === channel.type && (!until || record.timestamp <= until))
+        .filter((record) => record.channel.type === channel.type && record.channel.fromGroup === channel.fromGroup && (!until || record.timestamp <= until))
         .slice(-limit)
         .map((record): ChatLine => ({
           direction: record.direction,
           user: record.user,
           text: lineText(record.segments),
+          segments: record.segments,
           ...(record.messageId ? { messageId: record.messageId } : {}),
         }))
     }

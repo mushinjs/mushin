@@ -81,6 +81,8 @@ export function forwardedMessage(item: any): ForwardedMessage {
  */
 export function onebotMedia(ctx: Context): MediaResolver {
   const logger = ctx.logger('onebot')
+  // A later follow-up can reuse a get_msg result without replaying API calls for the whole log.
+  const quotes = new Map<string, Segment[]>()
 
   const ask = async (action: string, params: Record<string, any>) => {
     try {
@@ -116,6 +118,30 @@ export function onebotMedia(ctx: Context): MediaResolver {
   }
 
   return {
+    async quote(channel, id, cachedOnly) {
+      if (!/^-?\d+$/.test(id)) return
+      const key = `${channel.type}:${channel.id}:${channel.fromGroup ?? ''}:${id}`
+      if (cachedOnly) return quotes.get(key)
+      const data = await ask('get_msg', { message_id: toId(id) })
+      if (!data || (data.message_id != null && String(data.message_id) !== id)) return
+      if (data.message_type && data.message_type !== channel.type) return
+      if (channel.type === 'group') {
+        if (String(data.group_id) !== channel.id) return
+      } else {
+        if (String(data.group_id ?? 0) !== (channel.fromGroup ?? '0')) return
+        const sender = String(data.sender?.user_id ?? data.user_id ?? '')
+        const peer = sender === ctx.bot.selfId ? String(data.target_id ?? data.peer_id ?? '') : sender
+        if (peer !== channel.id) return
+      }
+      const segments = forwardedMessage(data).segments
+      const images = segments.filter((item) => item.type === 'image' && !/^(data:|base64:)/i.test(item.data.url || item.data.file || ''))
+      if (images.length) {
+        quotes.set(key, images)
+        if (quotes.size > 100) quotes.delete(quotes.keys().next().value!)
+      }
+      return segments
+    },
+
     async media(segment, { channel, inline }): Promise<ResolvedMedia | undefined> {
       const info = (await lookup(segment, channel)) ?? {}
       const name: string | undefined = segment.data.name ?? info.file_name ?? (typeof segment.data.file === 'string' ? segment.data.file : undefined)

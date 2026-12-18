@@ -2,7 +2,7 @@ import { type ChannelInfo, field, seg, type Segment, segmentsToText, toJsonSchem
 import { type CommandArg, commandMatches, mediaBytes, parseArgs, roleAtLeast, splitCommand, usageReply } from '@mushinjs/plugin-bots'
 import { FlowError, TriggerReply } from './engine'
 import { BUILTIN_GUIDES } from './guides'
-import type { ChatText, ChatTool, FlowSession, LlmLike, NodeContext, NodeType, PersonaLike, VariableScope } from './types'
+import type { ChatLine, ChatText, ChatTool, FlowSession, LlmLike, NodeContext, NodeType, PersonaLike, VariableScope } from './types'
 
 const scopeField = z.enum(['chat', 'user', 'flow', 'run']).default('chat').meta(field(
   'Scope',
@@ -590,25 +590,22 @@ const MAX_HISTORY = 50
 interface ChatMessage {
   role: 'user' | 'assistant'
   content: string
+  /** Resolve pictures from the bot log instead of saving bytes or signed URLs in variables. */
+  messageId?: string
 }
 
 /** Earlier messages for ai.chat: the node's own exchanges in this chat, or the chat as the bot's message log has it. */
-async function chatHistory(context: NodeContext<any>, rounds: number, source: string, prefixed: boolean): Promise<ChatMessage[]> {
+function chatHistory(session: FlowSession, rounds: number, source: string, prefixed: boolean, lines: ChatLine[], saved: ChatMessage[]): ChatMessage[] {
   if (rounds <= 0) return []
-  if (source === 'chat') {
-    const { session, bot } = context
-    const lines = await bot?.history?.(session.channel, rounds * 2 + 1).catch(() => []) ?? []
-    // The message being answered is in the log already; it goes last, after the history.
-    const current = lines.findLastIndex((line) => line.direction === 'in' && (session.messageId ? line.messageId === session.messageId : line.user.id === session.user.id))
-    return lines
-      .filter((line, index) => index !== current && line.text)
-      .slice(-rounds * 2)
-      .map((line) => line.direction === 'out'
-        ? { role: 'assistant', content: line.text }
-        : { role: 'user', content: prefixed ? `${line.user.name ?? line.user.id}: ${line.text}` : line.text })
-  }
-  const saved = context.vars.get('chat', `__history:${context.node.id}`) as ChatMessage[] | undefined
-  return (saved ?? []).slice(-rounds * 2)
+  if (source === 'node') return saved.slice(-rounds * 2)
+  // The message being answered is in the log already; exclude it and any concurrent later messages.
+  const current = lines.findLastIndex((line) => line.direction === 'in' && (session.messageId ? line.messageId === session.messageId : line.user.id === session.user.id))
+  return lines.slice(0, current < 0 ? lines.length : current)
+    .filter((line) => line.text)
+    .slice(-rounds * 2)
+    .map((line) => line.direction === 'out'
+      ? { role: 'assistant', content: line.text }
+      : { role: 'user', content: prefixed ? `${line.user.name ?? line.user.id}: ${line.text}` : line.text, messageId: line.messageId })
 }
 
 /** One part of what ai.chat sends, in order; see `buildChatRequest`. */
@@ -647,11 +644,11 @@ export interface PromptLine {
    */
   from: number | 'default' | 'plugin'
   kind: PromptBlock['kind'] | 'default' | 'plugin'
-  /** How many images of the incoming message go with this line. */
+  /** How many images go with this line. */
   images?: number
 }
 
-/** Most images of one message shown to the model. */
+/** Shared by the current question, its quote and previous turns. */
 const MAX_IMAGES = 4
 /** Images larger than this are sent by address instead of inline. */
 const MAX_INLINE_BYTES = 8 * 1024 * 1024
@@ -686,9 +683,52 @@ async function pluginContext(context: NodeContext<any>) {
   return { system, knowledge, tools: [...tools.values()] }
 }
 
-/** The image segments of the incoming message that go to the model. */
-function imageSegments(session: FlowSession) {
-  return (session.segments ?? []).filter((segment) => segment.type === 'image').slice(0, MAX_IMAGES)
+function imageSegments(segments: Segment[] = []) {
+  return segments.filter((segment) => segment.type === 'image')
+}
+
+/** Prefer QQ's embedded copy, then the same chat's archive. Only a live question may call get_msg. */
+async function quoteOf(segments: Segment[], log: ChatLine[], context: NodeContext<any>, cachedOnly = false) {
+  const reply = segments.find((item) => item.type === 'reply')?.data
+  if (!reply) return
+  const id = String(reply.id ?? '')
+  const embedded: Segment[] = context.bot?.platform === 'qq' && Array.isArray(reply.quote) ? reply.quote : []
+  const original = id ? log.findLast((line) => line.messageId === id) : undefined
+  let source = original?.segments
+  if (id && !original && !embedded.length && context.bot?.quote) {
+    source = await context.bot.quote(context.session.channel, id, cachedOnly).catch(() => undefined)
+  }
+  const images = imageSegments(embedded)
+  return {
+    text: segmentsToText(embedded, false).trim() || original?.text || segmentsToText(source ?? embedded),
+    images: images.length ? images : imageSegments(source),
+  }
+}
+
+/** Keep pictures on the turn they belong to, even when the prompt blocks are reordered. */
+function selectImages(candidates: Map<PromptLine, Segment[]>) {
+  const images = new Map<PromptLine, Segment[]>()
+  const seen = new Set<string>()
+  let remaining = MAX_IMAGES
+  const entries = [...candidates].reverse()
+  const current = entries.filter(([line]) => line.kind === 'message')
+  const earlier = entries.filter(([line]) => line.kind === 'history')
+  for (const [line, segments] of [...current, ...earlier]) {
+    const selected: Segment[] = []
+    for (const segment of segments) {
+      const key = segment.data.url || segment.data.file || segment.data.file_id || segment.data.path
+      if (key && seen.has(key)) continue
+      if (key) seen.add(key)
+      selected.push(segment)
+      if (--remaining === 0) break
+    }
+    if (selected.length) {
+      images.set(line, selected)
+      line.images = selected.length
+    }
+    if (!remaining) break
+  }
+  return images
 }
 
 const isImageUrl = (value: unknown): value is string => typeof value === 'string' && /^(https?:\/\/|data:image\/)/i.test(value)
@@ -699,10 +739,15 @@ const isImageUrl = (value: unknown): value is string => typeof value === 'string
  */
 async function imageUrl(context: NodeContext<any>, segment: Segment): Promise<string | undefined> {
   const { bot, session } = context
+  const current = session.segments.includes(segment)
+  const address = segment.data.url || segment.data.file
   try {
-    const resolved = await bot?.media?.(segment, { channel: session.channel, inline: true })
+    const input = current ? segment : { type: segment.type, data: { ...segment.data, path: undefined } }
+    const resolved = await bot?.media?.(input, { channel: session.channel, inline: true })
     if (isImageUrl(resolved?.url)) return resolved.url
   } catch {}
+  // An archived OneBot file token must never be interpreted as a local path.
+  if ((!current || bot?.platform === 'onebot') && !isImageUrl(address)) return
   try {
     const media = await mediaBytes(segment, 15_000)
     if (media.bytes.length <= MAX_INLINE_BYTES) {
@@ -711,8 +756,8 @@ async function imageUrl(context: NodeContext<any>, segment: Segment): Promise<st
     }
   } catch (error) {
     context.logger.debug('cannot fetch an image of the message: %s', error)
+    if (!current) return
   }
-  const address = segment.data.url ?? segment.data.file
   return isImageUrl(address) ? address : undefined
 }
 
@@ -726,13 +771,22 @@ export async function buildChatRequest(context: NodeContext<any>) {
   const wantsPersona = blocks.some((block) => block.kind === 'persona')
   const persona = wantsPersona ? await context.persona() : undefined
   const plugins = config.plugins === false ? { system: [], knowledge: [], tools: [] } : await pluginContext(context)
-  let images: Segment[] = []
+  const candidates = new Map<PromptLine, Segment[]>()
   const system: { text: string; from: PromptLine['from']; kind: PromptLine['kind'] }[] = []
   const rest: PromptLine[] = []
   const history = blocks.find((block): block is Extract<PromptBlock, { kind: 'history' }> => block.kind === 'history')
   // In groups with history, each message says who wrote it.
   const prefixed = !!history?.rounds && !session.isDirect
-  let asked: { role: 'user'; content: string } | undefined
+  const showImages = config.images !== false && !inputs.prompt
+  const qq = context.bot?.platform === 'qq' || context.bot?.platform === 'onebot'
+  const reply = qq && !inputs.prompt ? session.segments.find((item) => item.type === 'reply') : undefined
+  const saved = history?.source === 'node' ? (context.vars.get('chat', `__history:${context.node.id}`) ?? []) as ChatMessage[] : []
+  const restore = qq && showImages && history?.rounds && saved.slice(-history.rounds * 2).some((line) => line.messageId)
+  const chatRounds = history?.source === 'chat' ? history.rounds : 0
+  const rounds = reply?.data.id || restore ? MAX_HISTORY : chatRounds
+  const log = rounds ? await context.bot?.history?.(session.channel, rounds * 2 + 1).catch(() => []) ?? [] : []
+  const quote = reply ? await quoteOf(session.segments, log, context) : undefined
+  let asked: ChatMessage | undefined
   for (const [index, block] of blocks.entries()) {
     if (block.kind === 'persona') {
       if (!persona) continue
@@ -746,18 +800,35 @@ export async function buildChatRequest(context: NodeContext<any>) {
       if (block.user.trim()) rest.push({ role: 'user', content: block.user, from: index, kind: 'example' })
       if (block.assistant.trim()) rest.push({ role: 'assistant', content: block.assistant, from: index, kind: 'example' })
     } else if (block.kind === 'history') {
-      for (const line of await chatHistory(context, block.rounds, block.source, prefixed)) rest.push({ ...line, from: index, kind: 'history' })
+      for (const { role, content, messageId } of chatHistory(session, block.rounds, block.source, prefixed, log, saved)) {
+        const line: PromptLine = { role, content, from: index, kind: 'history' }
+        rest.push(line)
+        // An explicit reference must never silently pick a different picture from history.
+        if (!qq || !showImages || quote || role !== 'user' || !messageId) continue
+        const segments = log.findLast((item) => item.direction === 'in' && item.messageId === messageId)?.segments ?? []
+        const previous = await quoteOf(segments, log, context, true)
+        candidates.set(line, [...imageSegments(segments), ...(previous?.images ?? [])])
+      }
     } else if (block.kind === 'message') {
       let text = String(inputs.prompt || block.text || session.text)
       const limit = Number(config.maxInputChars ?? 0)
       if (limit > 0 && text.length > limit) text = `${text.slice(0, limit)}…`
+      if (quote) {
+        const quoted = quote.text || (quote.images.length ? '[image]' : '[quoted message unavailable]')
+        text = `<quote>\n${limit > 0 ? quoted.slice(0, limit) : quoted}\n</quote>\n${text}`
+      }
       const fromSession = !inputs.prompt && !block.text
       asked = { role: 'user', content: prefixed && fromSession ? `${session.user.name ?? session.user.id}: ${text}` : text }
       // Passages go with this message only; history keeps the message as it was asked.
       const knowledge = [String(inputs.knowledge ?? '').trim(), ...plugins.knowledge.map((part) => `[${part.name}]\n${part.text}`)].filter(Boolean).join('\n\n')
       // The images of the incoming message go with it, unless the node answers something else.
-      images = config.images === false || inputs.prompt ? [] : imageSegments(session)
-      rest.push({ role: 'user', content: knowledge ? withReference(knowledge, asked.content) : asked.content, from: index, kind: 'message', ...(images.length ? { images: images.length } : {}) })
+      const line: PromptLine = { role: 'user', content: knowledge ? withReference(knowledge, asked.content) : asked.content, from: index, kind: 'message' }
+      rest.push(line)
+      if (showImages) {
+        const images = [...imageSegments(session.segments), ...(quote?.images ?? [])]
+        if (qq && session.messageId && images.length) asked.messageId = session.messageId
+        candidates.set(line, images)
+      }
     }
   }
   for (const part of plugins.system) system.push({ text: part.text, from: 'plugin', kind: 'plugin' })
@@ -767,7 +838,7 @@ export async function buildChatRequest(context: NodeContext<any>) {
       : { role: 'system', content: DEFAULT_CHAT_PROMPT, from: 'default', kind: 'default' },
     ...rest,
   ]
-  return { lines, persona, asked, history, images, tools: plugins.tools }
+  return { lines, persona, asked, history, images: selectImages(candidates), tools: plugins.tools }
 }
 
 const chatNode: NodeType = {
@@ -795,8 +866,8 @@ const chatNode: NodeType = {
       'zh-CN': { title: '消息长度上限', description: '超过此字数的消息会被截断；0 表示不限制' },
     })),
     timeout: z.number().min(5).max(55).default(45).meta(field('Timeout (seconds)', 'A whole run may work for 60 seconds at most', { 'zh-CN': { title: '超时（秒）', description: '一次运行最多工作 60 秒' } })),
-    images: z.boolean().default(true).meta(field('Show images', 'Send the images of the incoming message to the model. Models that cannot read images get the text only', {
-      'zh-CN': { title: '看图', description: '把收到的消息里的图片一起发给模型；模型看不了图时只发文字' },
+    images: z.boolean().default(true).meta(field('Show images', 'Send up to four images. QQ and OneBot include quoted images or, without a quote, images from enabled history. Text only for models without vision.', {
+      'zh-CN': { title: '看图', description: '最多发送 4 张图片。QQ 和 OneBot 优先使用当前消息和引用中的图片，未引用时可带上已启用的历史图片。模型看不了图时只发文字。' },
     })),
     plugins: z.boolean().default(true).meta(field('Plugin context', 'Add the rules, reference material and tools that plugins on the bot provide', {
       'zh-CN': { title: '插件上下文', description: '加入机器人上的插件提供的规则、参考资料和工具' },
@@ -825,13 +896,19 @@ const chatNode: NodeType = {
     const { config, provider, run, signal, logger } = context
     const llm = requireLlm(context)
     const { lines, persona, asked, history, images, tools } = await buildChatRequest(context)
-    const sent = lines.map(({ role, content, from, kind, images }) => ({ role, content, from, kind, ...(images ? { images } : {}) }))
     const timeout = AbortSignal.any([signal, AbortSignal.timeout(Number(config.timeout ?? 45) * 1000)])
-    const urls = images.length ? (await Promise.all(images.map((segment) => imageUrl(context, segment)))).filter((url): url is string => !!url) : []
-    if (images.length && !urls.length) logger.warn('%s: cannot read the images of the message; sending the text only', context.node.label)
-    const messages: any[] = lines.map(({ role, content, kind }) => kind === 'message' && urls.length
-      ? { role, content: [{ type: 'text', text: content }, ...urls.map((url) => ({ type: 'image', url }))] }
-      : { role, content })
+    const messages: any[] = await Promise.all(lines.map(async (line) => {
+      const { role, content } = line
+      const segments = images.get(line)
+      if (!segments) return { role, content }
+      const urls = (await Promise.all(segments.map((segment) => imageUrl(context, segment)))).filter(Boolean)
+      line.images = urls.length
+      if (!urls.length) return { role, content }
+      return { role, content: [{ type: 'text', text: content }, ...urls.map((url) => ({ type: 'image', url }))] }
+    }))
+    const sent = lines.map(({ role, content, from, kind, images }) => ({ role, content, from, kind, ...(images ? { images } : {}) }))
+    const hasImages = messages.some((message) => Array.isArray(message.content))
+    if (images.size && !hasImages) logger.warn('%s: cannot read the images of the message; sending the text only', context.node.label)
     const definitions = tools.map((tool) => ({ name: tool.name, description: tool.description, parameters: toJsonSchema(tool.parameters) }))
     const ask = (offerTools: boolean) => llm.chat({
       caller: flowCaller(context),
@@ -849,13 +926,15 @@ const chatNode: NodeType = {
         result = await ask(true)
       } catch (error) {
         // Providers is an optional peer for flows that never call an LLM.
-        if (!urls.length || timeout.aborted) throw error
+        if (!hasImages || timeout.aborted) throw error
         const providers = await import('@mushinjs/plugin-providers').catch(() => undefined)
         if (timeout.aborted || !providers?.isImageCapabilityError?.(error)) throw error
         logger.warn('%s failed with images (%s); asking again without them', context.node.label, (error as Error)?.message ?? error)
-        const index = messages.findIndex((message) => Array.isArray(message.content))
-        const text = messages[index].content[0].text
-        messages[index] = { role: 'user', content: `${text}\n\n(The user also sent ${urls.length === 1 ? 'an image' : `${urls.length} images`}, but this model cannot see images. If the question depends on ${urls.length === 1 ? 'it' : 'them'}, say so briefly.)` }
+        for (const message of messages) {
+          if (!Array.isArray(message.content)) continue
+          const count = message.content.length - 1
+          message.content = `${message.content[0].text}\n\n(The user also sent ${count === 1 ? 'an image' : `${count} images`}, but this model cannot see images. If the question depends on ${count === 1 ? 'it' : 'them'}, say so briefly.)`
+        }
         result = await ask(true)
       }
       let tokens = result.source.tokens ?? 0

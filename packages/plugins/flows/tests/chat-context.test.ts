@@ -68,6 +68,54 @@ async function ask(options: { config?: Record<string, unknown>; text?: string; i
 }
 
 describe('images in ai.chat', () => {
+  async function followUp(llm: ReturnType<typeof fakeLlm>, config = {}, current = session('again')) {
+    const log = Array.from({ length: 5 }, (_, index) => ({
+      direction: 'in' as const, user: current.user, text: 'photo ' + index, messageId: String(index),
+      segments: [seg.image('data:image/png;base64,' + Buffer.from(String(index)).toString('base64'))],
+    }))
+    const prompt = [{ kind: 'history', source: 'chat', rounds: 5 }, { kind: 'message' }]
+    const result = await runFlow(compile(chatFlow({ prompt, ...config }), types), {
+      session: { ...current, messageId: 'current' }, logger, llm,
+      bot: { id: 'bot', platform: 'qq', call: vi.fn(), send: vi.fn(), history: async () => log },
+      vars: { get: () => undefined, set: () => {} },
+    })
+    return result.trace.steps.find(step => step.nodeId === 'ask')!
+  }
+
+  it('keeps the latest images within the request budget, prioritising the current message', async () => {
+    const llm = fakeLlm([])
+    const step = await followUp(llm, {}, session('compare', [PNG]))
+    const pictures = llm.requests[0].messages.filter((line: any) => Array.isArray(line.content))
+    expect(pictures.map((line: any) => line.content[0].text)).toEqual(['photo 2', 'photo 3', 'photo 4', 'compare[image]'])
+    expect(JSON.stringify(step.outputs)).not.toContain('base64')
+  })
+
+  it('does not substitute other pictures for a missing quote', async () => {
+    const llm = fakeLlm([])
+    const question = session('which?')
+    question.segments.unshift(seg.reply('missing'))
+    await followUp(llm, {}, question)
+    expect(llm.requests[0].messages.at(-1).content).toContain('unavailable')
+    expect(llm.requests[0].messages.every((line: any) => typeof line.content === 'string')).toBe(true)
+  })
+
+  it('respects disabled images for quotes and earlier turns', async () => {
+    const llm = fakeLlm([])
+    await followUp(llm, { images: false })
+    const question = session('which?')
+    question.segments.unshift(seg.reply('1'))
+    await followUp(llm, { images: false }, question)
+    expect(llm.requests[1].messages.at(-1).content).toContain('photo 1')
+    expect(JSON.stringify(llm.requests)).not.toContain('base64')
+  })
+
+  it('strips images from every turn on vision rejection', async () => {
+    const llm = fakeLlm([new Error('400 this model does not support image input'), {}])
+    await followUp(llm, {}, session('compare', [PNG]))
+    expect(llm.requests[0].messages.filter((line: any) => Array.isArray(line.content))).toHaveLength(4)
+    expect(llm.requests[1].messages.every((line: any) => typeof line.content === 'string')).toBe(true)
+  })
+
   it.each([true, false])('preserves the original failure when the provider peer is missing (aborted = %s)', async (aborted) => {
     const load = vi.fn(() => { throw new Error('Missing optional peer') })
     vi.doMock('@mushinjs/plugin-providers', load)

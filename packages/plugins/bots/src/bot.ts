@@ -97,6 +97,10 @@ export class Session {
     return this.record.segments
   }
 
+  get messageId() {
+    return this.record.messageId
+  }
+
   get isDirect() {
     return this.record.channel.type === 'private'
   }
@@ -286,6 +290,10 @@ export class Bot extends Service {
     this.receive({ messageId: randomId(6), channel: SANDBOX_CHANNEL, user: SANDBOX_USER, segments }).catch((error) => {
       this.ctx.logger('bot').warn('sandbox message failed: %s', error)
     })
+  }
+
+  async quote(channel: ChannelInfo, id: string, cachedOnly = false) {
+    return this.mediaResolver?.quote?.(channel, id, cachedOnly)
   }
 
   /** An address for an image, video, voice or file segment; see `MediaResolver.media`. */

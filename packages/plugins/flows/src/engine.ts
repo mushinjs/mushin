@@ -270,6 +270,8 @@ export async function runFlow(flow: CompiledFlow, env: RunEnvironment): Promise<
         return real.send(channel, content)
       },
       ...(real?.history ? { history: real.history } : {}),
+      ...(!env.test && real?.media ? { media: real.media } : {}),
+      ...(!env.test && real?.quote ? { quote: real.quote } : {}),
     }
   }
   const usage = env.usage ?? new MemoryUsage()

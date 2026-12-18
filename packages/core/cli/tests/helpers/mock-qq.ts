@@ -25,6 +25,10 @@ export async function startMockQQ() {
       res.writeHead(status, { 'content-type': 'application/json' })
       res.end(JSON.stringify(value))
     }
+    if (path === '/photo.png') {
+      res.writeHead(200, { 'content-type': 'image/png' })
+      return res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'))
+    }
     if (path === '/app/getAppAccessToken') {
       const { appId, clientSecret } = JSON.parse(body)
       if (appId !== 'app1' || clientSecret !== 'secret-secret') return json(400, { code: 100016, message: 'invalid appid or secret' })

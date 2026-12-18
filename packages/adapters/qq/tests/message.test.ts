@@ -1,6 +1,6 @@
 import { sign } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { chatKind, decodeEvent, decodeMessage, parseContent, splitOutgoing } from '../src/message'
+import { chatKind, decodeEvent, decodeMessage, parseContent, QQReferences, splitOutgoing } from '../src/message'
 import { intentsOf } from '../src'
 import { signChallenge, verifyRequest, webhookKey } from '../src/signature'
 
@@ -30,6 +30,28 @@ describe('decodeMessage', () => {
     })!
     expect(message.channel).toEqual({ type: 'private', id: 'ABCDEF0123' })
     expect(message.segments[1]).toMatchObject({ type: 'image', data: { url: 'https://multimedia.nt.qq.com.cn/download?id=1', name: 'a.jpg' } })
+  })
+
+  it('keeps image-only group quotes separate from mentions and commands', () => {
+    const message = decodeMessage('GROUP_AT_MESSAGE_CREATE', {
+      group_openid: 'G', content: 'look', message_type: 103,
+      msg_elements: [{ attachments: [{ content_type: 'image/png', url: 'example.com/a.png' }] }],
+    }, '42')!
+    expect(message.segments).toMatchObject([
+      { type: 'reply', data: { quote: [{ type: 'image', data: { url: 'https://example.com/a.png' } }] } },
+      { type: 'at', data: { qq: '42' } }, { type: 'text', data: { text: 'look' } },
+    ])
+  })
+
+  it('resolves padded scene indices within the same bot and conversation only', () => {
+    const refs = new QQReferences()
+    const send = (user: string, id: string, ext: string[]) => decodeMessage('C2C_MESSAGE_CREATE', {
+      author: { user_openid: user }, id, message_scene: { ext }, content: 'look',
+    }, undefined, refs)!
+    send('A', 'first', ['msg_idx=photo=='])
+    send('B', 'other', ['msg_idx=photo=='])
+    expect(send('A', 'next', ['ref_msg_idx=photo==']).segments[0].data.id).toBe('first')
+    expect(send('C', 'unknown', ['ref_msg_idx=photo==']).segments[0].data.id).toBeUndefined()
   })
 
   it('reads guild mentions, faces, roles and DMs', () => {

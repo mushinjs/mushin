@@ -218,6 +218,7 @@ export interface FlowBot {
   send(channel: ChannelInfo, content: string | SourcedContentLike): Promise<SentLike | undefined | void>
   /** Recent messages of a chat from the bot's message log, oldest first: what people said and what the bot sent. */
   history?(channel: ChannelInfo, limit: number): Promise<ChatLine[]>
+  quote?(channel: ChannelInfo, id: string, cachedOnly?: boolean): Promise<Segment[] | undefined>
   /**
    * An address for an image (or other media) segment of a message, from the adapter: `inline`
    * asks for a `data:` URL with the bytes. Missing when the adapter cannot fetch media.
@@ -230,6 +231,7 @@ export interface ChatLine {
   direction: 'in' | 'out'
   user: UserInfo
   text: string
+  segments?: Segment[]
   messageId?: string
 }
 

@@ -57,7 +57,7 @@ export function parseAttachments(attachments: any[] | undefined): Segment[] {
   return attachments.flatMap((item): Segment[] => {
     if (!item?.url) return []
     const url = /^https?:\/\//.test(item.url) ? String(item.url) : `https://${item.url}`
-    const type = String(item.content_type ?? '')
+    const type = String(item.content_type ?? item.contentType ?? '').toLowerCase()
     const name = item.filename ? { name: String(item.filename) } : {}
     const size = item.size ? { size: Number(item.size) } : {}
     if (type.startsWith('image')) return [{ type: 'image', data: { file: url, url, ...name, ...size } }]
@@ -88,12 +88,54 @@ export interface DecodedMessage extends IncomingMessage {
   dmsGuild?: string
 }
 
+/** QQ C2C/group reference indices are opaque and may contain "=" padding. */
+function sceneIndex(scene: any, key: 'msg_idx' | 'ref_msg_idx'): string | undefined {
+  if (!Array.isArray(scene?.ext)) return
+  const prefix = key + '='
+  return scene.ext.find((value: unknown) => typeof value === 'string' && value.startsWith(prefix))?.slice(prefix.length)
+}
+
+/** Per bot, map scene indices to platform ids for quotes without embedded attachments. */
+export class QQReferences {
+  private ids = new Map<string, string>()
+
+  remember(channel: ChannelInfo, scene: any, id?: string) {
+    const index = sceneIndex(scene, 'msg_idx')
+    if (!index || !id) return
+    const key = `${channel.type}:${channel.id}:${index}`
+    this.ids.delete(key)
+    this.ids.set(key, id)
+    if (this.ids.size > 2000) this.ids.delete(this.ids.keys().next().value!)
+  }
+
+  get(channel: ChannelInfo, index: string) {
+    return this.ids.get(`${channel.type}:${channel.id}:${index}`)
+  }
+}
+
+function quotedMessage(d: any, channel: ChannelInfo, references?: QQReferences): Segment | undefined {
+  const ref = sceneIndex(d.message_scene, 'ref_msg_idx')
+  const elements: any[] = Array.isArray(d.msg_elements) ? d.msg_elements : []
+  const quoted = ref && elements.some((item) => item?.msg_idx)
+    ? elements.filter((item) => item?.msg_idx === ref)
+    : Number(d.message_type) === 103 ? elements : []
+  const index = ref || quoted[0]?.msg_idx
+  const id = d.message_reference?.message_id || (index && references?.get(channel, index))
+  const quote = quoted.flatMap((item) => [
+    ...parseContent(String(item?.content ?? '')),
+    ...parseAttachments(item?.attachments),
+  ])
+  if (!id && !index && !quote.length) return
+  // Quoted commands and mentions must not become part of the incoming question.
+  return { type: 'reply', data: { ...(id ? { id: String(id) } : {}), ...(quote.length ? { quote } : {}) } }
+}
+
 /**
  * Turns a dispatched message event into an incoming message. A group message that @-mentions the
  * bot (the only kind public group bots receive) starts with a mention of the bot, so plugins that
  * answer only when mentioned see one; QQ itself strips it from the text.
  */
-export function decodeMessage(type: string, d: any, selfId?: string): DecodedMessage | undefined {
+export function decodeMessage(type: string, d: any, selfId?: string, references?: QQReferences): DecodedMessage | undefined {
   if (!MESSAGE_EVENTS.has(type) || !d) return
   const author = d.author ?? {}
   let channel: ChannelInfo
@@ -129,8 +171,9 @@ export function decodeMessage(type: string, d: any, selfId?: string): DecodedMes
     if (!segments[first].data.text) segments.splice(first, 1)
   }
   segments.push(...parseAttachments(d.attachments))
-  const quoted = d.message_reference?.message_id
-  if (quoted) segments.unshift(seg.reply(String(quoted)))
+  const quoted = quotedMessage(d, channel, references)
+  if (quoted) segments.unshift(quoted)
+  references?.remember(channel, d.message_scene, d.id ? String(d.id) : undefined)
   return {
     messageId: d.id ? String(d.id) : undefined,
     channel,
@@ -180,7 +223,7 @@ export function splitOutgoing(segments: Segment[], kind: ChatKind): OutgoingPart
       else if (segment.data.name) text += `@${segment.data.name}`
     } else if (segment.type === 'face') {
       if (kind === 'channel' || kind === 'dms') text += `<emoji:${segment.data.id}>`
-    } else if (segment.type === 'reply') reply ??= String(segment.data.id)
+    } else if (segment.type === 'reply' && segment.data.id != null) reply ??= String(segment.data.id)
     else if (segment.type === 'markdown') markdown = String(segment.data.content ?? segment.data.text ?? '')
     else if (segment.type === 'image' || segment.type === 'record' || segment.type === 'video' || segment.type === 'file') media.push(segment)
   }

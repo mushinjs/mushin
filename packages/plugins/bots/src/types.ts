@@ -144,6 +144,8 @@ export interface ForwardedMessage {
  * can expire) and the messages of a forwarded chat history. Registered per bot by adapters.
  */
 export interface MediaResolver {
+  /** Fetch a quoted message only if it belongs to this chat. */
+  quote?(channel: ChannelInfo, id: string, cachedOnly?: boolean): Promise<Segment[] | undefined>
   /** `inline`: return the bytes as a data URL, for showing an image in place. */
   media?(segment: Segment, options: { channel?: ChannelInfo; inline: boolean }): Promise<ResolvedMedia | undefined>
   forward?(id: string): Promise<ForwardedMessage[]>
