@@ -45,13 +45,14 @@ async function onNpm(name: string, version?: string) {
   }
 }
 
-/** Waits for npm to list a version just published, which can take a little while. */
+/** Registry processing can take several minutes after a successful publish. */
 async function waitForVersion(name: string, version: string) {
-  for (let attempt = 1; attempt <= 20; attempt++) {
+  const deadline = Date.now() + 10 * 60_000
+  for (;;) {
     if (await onNpm(name, version)) return true
-    await new Promise((done) => setTimeout(done, 6_000))
+    if (Date.now() >= deadline) return false
+    await new Promise((done) => setTimeout(done, 15_000))
   }
-  return false
 }
 
 const packages = listWorkspacePackages().filter((pkg) => !pkg.private)

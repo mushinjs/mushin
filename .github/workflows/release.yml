@@ -30,6 +30,8 @@ jobs:
       NPM_CONFIG_PROVENANCE: true
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
@@ -57,8 +59,12 @@ jobs:
           set -o pipefail
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          pnpm exec tsx scripts/publish.ts 2>&1 | tee publish.log
-          git push origin --tags
+          pnpm exec tsx scripts/publish.ts
+          # Recover missing tags after an interrupted run or a manual first publish.
+          pnpm changeset git-tag
+          # Changesets 3 no longer prints one "New tag:" line per published package.
+          git tag --points-at HEAD --format='New tag: %(refname:strip=2)' | tee publish.log
+          git push --atomic origin --tags
 
       # A release of Mushin.js (the CLI carries its version) gets a GitHub Release whose notes collect
       # the changes of every package published in this run; the dashboard's update banner shows them.
