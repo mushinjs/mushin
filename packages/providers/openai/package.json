@@ -52,7 +52,7 @@
   },
   "peerDependencies": {
     "@mushinjs/core": "^1.0.0",
-    "@mushinjs/plugin-providers": "^1.0.0"
+    "@mushinjs/plugin-providers": "workspace:^"
   },
   "devDependencies": {
     "@mushinjs/core": "workspace:*",
