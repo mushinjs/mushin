@@ -1,6 +1,6 @@
 {
   "name": "@mushinjs/plugin-demo",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Demo content: an offline test provider, a sandbox bot and sample flows",
   "type": "module",
   "license": "MIT",

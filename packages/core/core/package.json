@@ -1,6 +1,6 @@
 {
   "name": "@mushinjs/core",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Core types, action registry and plugin manager for Mushin.js",
   "type": "module",
   "license": "MIT",

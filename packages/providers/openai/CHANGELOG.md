@@ -1,5 +1,11 @@
 # @mushinjs/plugin-provider-openai
 
+## 1.1.0
+
+### Minor Changes
+
+- e91c175: Add ChatGPT subscription sign-in through the optional ChatGPT provider. Keep subscription, API and local model usage separate, report provider errors in Fairy and flag knowledge-base embedding costs. Update the Providers plugin alongside its integrations.
+
 ## 0.3.0
 
 ### Minor Changes

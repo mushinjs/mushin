@@ -1,6 +1,6 @@
 {
   "name": "@mushinjs/plugin-knowledge",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Knowledge bases: documents searched by keywords and meaning, from flows, Fairy and chat",
   "type": "module",
   "license": "MIT",

@@ -1,6 +1,6 @@
 {
   "name": "@mushinjs/ui",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Vue components and design tokens shared by the Mushin.js dashboard and plugin pages",
   "type": "module",
   "license": "MIT",

@@ -1,6 +1,6 @@
 {
   "name": "@mushinjs/plugin-providers",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "LLM provider management and the llm service",
   "type": "module",
   "license": "MIT",
