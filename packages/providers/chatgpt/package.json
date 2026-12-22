@@ -1,6 +1,6 @@
 {
   "name": "@mushinjs/plugin-provider-chatgpt",
-  "version": "1.0.0",
+  "version": "0.1.0",
   "description": "ChatGPT subscription provider with Sign in with ChatGPT",
   "type": "module",
   "license": "MIT",

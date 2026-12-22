@@ -1,6 +1,6 @@
 {
   "name": "@mushinjs/plugin-agent-sessions",
-  "version": "1.0.0",
+  "version": "0.1.0",
   "description": "Manage external agent sessions, queues, and permission requests",
   "type": "module",
   "license": "MIT",
