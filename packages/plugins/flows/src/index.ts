@@ -301,6 +301,7 @@ export class FlowService extends Service {
   readonly runs = new RunStore((run) => this.home.emit('flows/activity', run), (error) => this.logger.warn('saving a flow run failed: %s', error))
   /** Bot contexts running the flows bot plugin, by bot id; event and schedule runs use them. */
   private runners = new Map<string, Context>()
+  private enablingRunners = new Map<string, Promise<unknown>>()
   private waiters = new Set<Waiter>()
   /** Test runs paused at a breakpoint, by run id. */
   private paused = new Map<string, (action: PauseAction) => void>()
@@ -804,9 +805,14 @@ export class FlowService extends Service {
     if (!botIds.length) return
     if (!bots) throw new MushinError('unavailable', 'The bots plugin is not running')
     for (const id of botIds) {
-      const record = bots.get(id)
-      const runner = record.plugins.find((entry) => entry.package === RUNNER_PACKAGE)
-      if (!runner?.enabled) await bots.enablePlugin(id, RUNNER_PACKAGE)
+      // A concurrent flow can see enabled=true while the bot is still saving and loading its runner.
+      let pending = this.enablingRunners.get(id)
+      if (!pending) {
+        if (bots.get(id).plugins.some(entry => entry.package === RUNNER_PACKAGE && entry.enabled)) continue
+        pending = bots.enablePlugin(id, RUNNER_PACKAGE).finally(() => this.enablingRunners.delete(id))
+        this.enablingRunners.set(id, pending)
+      }
+      await pending
     }
   }
 

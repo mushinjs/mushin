@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { defaultConfig, start } from '../src/start'
 import { startInstance, type TestInstance, waitFor } from './helpers/instance'
 import { createMockNapCat } from './helpers/mock-napcat'
@@ -93,6 +93,42 @@ describe('flows', () => {
   it('leaves unmatched messages to the other plugins', async () => {
     await say('hello there')
     expect(groupReplies().at(-1)).toBe('LLM chat answered')
+  })
+
+  it('waits for the same runner when two flows first attach to a bot concurrently', async () => {
+    const { id } = await app.call('bots.create', {
+      name: 'Concurrent', adapter: { type: 'onebot', config: { mode: 'forward', url: napcat.url } },
+    })
+    const { bots, flows, storage } = app.ctx
+    const runner = '@mushinjs/bot-plugin-flows'
+    const save = storage.set.bind(storage)
+    let resume!: () => void
+    const gate = new Promise<void>(resolve => { resume = resolve })
+    // Pause after enabled becomes visible but before reloadPlugin installs the runner.
+    const writes = vi.spyOn(storage, 'set').mockImplementation(async (key, value) => {
+      if (key === 'bots' && bots.get(id).plugins.some(entry => entry.package === runner && entry.enabled)) await gate
+      return save(key, value)
+    })
+    const attached = () => flows.list().filter(flow => flow.bots.includes(id))
+    const pending: Promise<unknown>[] = []
+    try {
+      await waitFor(() => bots.status(id).status === 'online')
+      pending.push(flows.create({ name: 'First', bots: [id] }))
+      await waitFor(() => bots.get(id).plugins.some(entry => entry.package === runner && entry.enabled))
+      pending.push(flows.create({ name: 'Second', bots: [id] }))
+      await new Promise<void>(resolve => setImmediate(resolve))
+      expect(attached()).toHaveLength(0)
+      resume()
+      await Promise.all(pending)
+      expect(attached()).toHaveLength(2)
+      expect((await bots.plugins(id)).find(plugin => plugin.package === runner)?.status).toBe('active')
+    } finally {
+      resume()
+      await Promise.allSettled(pending)
+      writes.mockRestore()
+      for (const flow of attached()) await flows.remove(flow.id)
+      await bots.remove(id)
+    }
   })
 
   it('tests a flow without sending anything', async () => {
