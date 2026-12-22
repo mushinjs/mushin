@@ -70,10 +70,13 @@ export const DEFAULT_PLUGINS = [
   '@mushinjs/plugin-market',
 ] as const
 
+// Plugins have independent versions. A new CLI release does not imply a new storage or market release.
+const pluginFloor = '1.0.0'
+
 /**
  * Resolves the latest published versions of the core packages (`@mushinjs/cli` + `@mushinjs/core`, which share
- * a version) and each minimal default plugin independently. When the registry cannot be reached, falls back
- * to `version` (this package's own version) so the app files can still be written.
+ * a version) and each minimal default plugin independently. When offline, use the CLI fallback
+ * and the first compatible release of the default plugins.
  */
 export async function resolveVersions(options: { version?: string; packument?: (name: string) => Promise<Packument> } = {}) {
   const fallback = options.version ?? VERSION
@@ -85,7 +88,7 @@ export async function resolveVersions(options: { version?: string; packument?: (
   } catch (error) {
     return {
       version: fallback,
-      plugins: Object.fromEntries(DEFAULT_PLUGINS.map((name) => [name, fallback])),
+      plugins: Object.fromEntries(DEFAULT_PLUGINS.map((name) => [name, pluginFloor])),
       warning: `Could not check the versions on the registry (${(error as Error).message}); using ${fallback}.`,
     }
   }
@@ -114,9 +117,9 @@ export async function resolveVersions(options: { version?: string; packument?: (
   await Promise.all(DEFAULT_PLUGINS.map(async (name) => {
     try {
       const doc = await lookup(name)
-      plugins[name] = doc.tags.latest ?? doc.versions.filter((v) => !v.includes('-')).sort(compareVersions).at(-1) ?? coreVersion!
+      plugins[name] = doc.tags.latest ?? doc.versions.filter((v) => !v.includes('-')).sort(compareVersions).at(-1) ?? pluginFloor
     } catch {
-      plugins[name] = coreVersion!
+      plugins[name] = pluginFloor
     }
   }))
   return { version: coreVersion, plugins, ...(warnings.length ? { warning: warnings.join(' ') } : {}) }
@@ -147,7 +150,7 @@ export function appFiles(
     '@mushinjs/cli': range,
     // Local plugins in plugins/ import it; with pnpm they only see the app's own dependencies.
     '@mushinjs/core': range,
-    ...Object.fromEntries(DEFAULT_PLUGINS.map((pkg) => [pkg, dependencyRange(pluginVersions[pkg] ?? version)])),
+    ...Object.fromEntries(DEFAULT_PLUGINS.map((pkg) => [pkg, dependencyRange(pluginVersions[pkg] ?? pluginFloor)])),
   }
   return {
     'package.json': json({

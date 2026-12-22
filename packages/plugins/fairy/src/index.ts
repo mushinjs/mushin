@@ -1,7 +1,6 @@
 import {
   type ActionInfo, Context, field, fromToolName, MushinError, randomId, segmentsToText, Service, toToolName, z,
 } from '@mushinjs/core'
-import type { AgentSessionsService } from '@mushinjs/plugin-agent-sessions'
 import {
   type BillingMode, type Effort, EFFORTS, type LlmMessage, type LlmResult, ProviderError, type ProviderErrorCode,
   SUBSCRIPTION_HARD_STOP_CODES, type ToolCall, type ToolDefinition,
@@ -12,7 +11,7 @@ import {
   type FairySettings, defaultPolicy, formatSkillMarkdown, parseSkillMarkdown, policyInput, profileInput, SCENE_KEYS, type SceneProfile, today,
   type TokenUsage, type ToolPolicy,
 } from './settings'
-import { ANTIGRAVITY_ROLE, BUILTIN_ROLES, type FairyRole, type RoleDefinition, roleAllows, roleCalls, rolePrompt, type TaskReport, taskMessage } from './roles'
+import { BUILTIN_ROLES, type FairyRole, type RoleDefinition, roleAllows, roleCalls, rolePrompt, type TaskReport, taskMessage } from './roles'
 import { type FairySkill, BUILTIN_SKILLS, type SkillDefinition, skillFields, skillInput } from './skills'
 import { type FairyRef, MAX_REFS, missingRef, readRef, refInput, refTags, type ShownRef } from './refs'
 
@@ -244,8 +243,6 @@ interface Running {
   asking?: number
   /** What the user wrote while the turn runs, read before the next step. */
   queue: Queued[]
-  /** External agents cannot receive messages mid-turn. */
-  external?: boolean
   /** The approval mode, one object shared by a turn and the helpers it starts, so a switch reaches them all. */
   approvals: { mode: ApprovalMode }
   /** Calls waiting for approval, to ask again when the mode changes. */
@@ -318,7 +315,6 @@ export const CALL_TOOL = 'call_tool'
 export const DELEGATE_TOOL = 'fairy__delegate'
 /** Ends a helper's task with its report; only in helpers' conversations. */
 export const REPORT_TOOL = 'fairy__report'
-const ANTIGRAVITY_PERMISSION = 'antigravity.permission'
 
 /** Namespaces the system prompt names; they are listed first when not every tool fits. */
 const CORE_NAMESPACES = ['ui', 'system', 'logs', 'commands', 'bots', 'flows', 'providers', 'plugins']
@@ -421,8 +417,7 @@ export class Fairy extends Service {
   }
 
   /** fairy__delegate, listing the roles; one that cannot work yet says what it needs, so Fairy can offer that. */
-  private delegateTool(actions: ActionInfo[]): ToolDefinition {
-    const roles = this.roles()
+  private delegateTool(actions: ActionInfo[], roles = this.roles()): ToolDefinition {
     return {
       name: DELEGATE_TOOL,
       description: [
@@ -446,7 +441,6 @@ export class Fairy extends Service {
    * actions that come later, and fairy__report.
    */
   async roleTools(role: FairyRole): Promise<ToolDefinition[]> {
-    if (role.source === 'builtin' && role.id === ANTIGRAVITY_ROLE.id) return []
     const call = !!role.tools.call?.length
     const actions = (await this.allowedActions()).filter((action) => roleAllows(role, action)).slice(0, MAX_TOOLS - (call ? 2 : 1))
     return [
@@ -515,7 +509,6 @@ export class Fairy extends Service {
   roles(): FairyRole[] {
     const byId = new Map<string, FairyRole>()
     for (const role of BUILTIN_ROLES) byId.set(role.id, { ...role, source: 'builtin' })
-    if (this.home.get('agentSessions')?.getClient(ANTIGRAVITY_ROLE.id)) byId.set(ANTIGRAVITY_ROLE.id, ANTIGRAVITY_ROLE)
     for (const role of this.pluginRoles.values()) byId.set(role.id, role)
     return [...byId.values()]
   }
@@ -1039,8 +1032,19 @@ export class Fairy extends Service {
       if (options.skills === undefined && options.refs === undefined && options.quote === undefined) options = { ...options, ...await this.carried(session.messages[at]) }
       session.messages = session.messages.slice(0, at)
     }
+    // A saved helper can still be viewed after its role is removed, but cannot run again.
+    const role = session.role ? this.role(session.role) : undefined
     // A conversation saved by an older version can hold more tools than a request may carry.
-    if (session.tools.length > MAX_TOOLS) session.tools = session.role ? await this.roleTools(this.role(session.role)) : await this.tools()
+    if (session.tools.length > MAX_TOOLS) session.tools = role ? await this.roleTools(role) : await this.tools()
+    // Keep the frozen tool list, refreshing just the delegate schema if a role was retired.
+    const delegate = session.tools.findIndex((tool) => tool.name === DELEGATE_TOOL)
+    if (delegate >= 0) {
+      const ids = session.tools[delegate].parameters.properties?.role?.enum
+      if (Array.isArray(ids)) {
+        const remaining = this.roles().filter((item) => ids.includes(item.id))
+        if (remaining.length < ids.length) session.tools[delegate] = this.delegateTool(await this.allowedActions(), remaining)
+      }
+    }
     const running = newRunning({ mode: options.approvals ?? 'default' })
     this.running.set(session.id, running)
     this.live.set(session.id, session)
@@ -1178,16 +1182,7 @@ export class Fairy extends Service {
         return
       }
       this.emit({ session: session.id, type: 'tool-result', id: call.id, ok: report.status !== 'failed', result: report, ...(report.status === 'failed' ? { error: report.summary } : {}) })
-      // Keep the child link readable when a CLI transcript exceeds the tool result limit.
-      let content = JSON.stringify(report)
-      if (report.role === ANTIGRAVITY_ROLE.id && content.length > MAX_RESULT_CHARS) {
-        let length = Math.min(report.summary.length, MAX_RESULT_CHARS)
-        do {
-          length = Math.floor(length / 2)
-          content = JSON.stringify({ ...report, summary: report.summary.slice(0, length) + '… [see the full task]' })
-        } while (length && content.length > MAX_RESULT_CHARS)
-      }
-      return reply(truncate(content), report.status === 'failed')
+      return reply(truncate(JSON.stringify(report)), report.status === 'failed')
     }
     if (call.name === REPORT_TOOL && session.parent) {
       const report = parseReport(input)
@@ -1265,35 +1260,25 @@ export class Fairy extends Service {
   /** Helpers share the parent's approval mode and stop when it stops. */
   private async delegate(parent: FairySession, parentRunning: Running, callId: string,
     input: { role?: unknown; task?: unknown; context?: unknown }, options: SendOptions) {
-    const id = String(input?.role ?? '')
-    const external = id === ANTIGRAVITY_ROLE.id && !this.pluginRoles.has(id)
-    const agentSessions = external ? this.home.get('agentSessions') : undefined
-    // A conversation's frozen tool list can outlive the client that advertised this role.
-    if (external && !agentSessions?.getClient(id)) {
-      return {
-        role: id, status: 'failed' as const, findings: [], changes: [],
-        summary: 'Antigravity agent is not available right now. Enable the Antigravity Agent plugin first.',
-      }
-    }
-    const role = external ? ANTIGRAVITY_ROLE : this.role(id)
+    const role = this.role(String(input?.role ?? ''))
     const task = typeof input?.task === 'string' ? input.task.trim() : ''
     const context = typeof input?.context === 'string' ? input.context.trim() : ''
     if (!task) throw new MushinError('invalid_input', 'Say what the helper should do in task')
-    if (!external && !this.roleReady(role, await this.allowedActions())) {
+    if (!this.roleReady(role, await this.allowedActions())) {
       const fix = role.enable?.length
         ? `Ask the user whether to turn on ${role.enable.join(', ')}, saying what it lets you do; when they agree, turn it on with plugins__enable and delegate again`
         : 'A plugin that adds them is off, or the tools are turned off for Fairy in its settings'
       throw new MushinError('unavailable', `The ${role.name} helper cannot work yet: it needs ${role.needs!.join(', ')}. ${fix}.`)
     }
     const now = Date.now()
-    const prompt = external ? [task, context].filter(Boolean).join('\n\n') : taskMessage(task, context, new Date(now))
+    const prompt = taskMessage(task, context, new Date(now))
     const child: FairySession = {
       id: randomId(),
       title: task.replace(/\s+/g, ' ').slice(0, 48),
       createdAt: now,
       updatedAt: now,
       tools: await this.roleTools(role),
-      ...(!external && { system: rolePrompt(role) }),
+      system: rolePrompt(role),
       role: role.id,
       parent: { session: parent.id, call: callId },
       tags: [`role:${role.id}`],
@@ -1301,7 +1286,6 @@ export class Fairy extends Service {
     }
     parentRunning.abort.signal.throwIfAborted()
     const running = newRunning(parentRunning.approvals)
-    running.external = external
     const stop = () => running.abort.abort()
     parentRunning.abort.signal.addEventListener('abort', stop, { once: true })
     this.running.set(child.id, running)
@@ -1312,21 +1296,12 @@ export class Fairy extends Service {
     try {
       await this.save(child)
       this.emit({ session: child.id, type: 'start' })
-      if (agentSessions) {
-        report = await this.runAntigravity(agentSessions, parent.id, child, running, prompt)
-        child.messages.push({ role: 'assistant', content: report.summary, at: Date.now() })
-      } else {
-        const final = await this.loop(child, running, { provider: options.provider, model: options.model, effort: options.effort })
-        report = running.report ?? { status: 'done', summary: final?.text || 'The helper finished without a report.' }
-      }
+      const final = await this.loop(child, running, { provider: options.provider, model: options.model, effort: options.effort })
+      report = running.report ?? { status: 'done', summary: final?.text || 'The helper finished without a report.' }
       this.emit({ session: child.id, type: 'done', text: report.summary, usage: running.usage })
     } catch (error) {
       const event = turnError(child.id, error, running.abort.signal.aborted)
       report = running.report ?? { status: 'failed', summary: event.error }
-      if (external) {
-        report = { ...report, findings: [], changes: [] }
-        child.messages.push({ role: 'assistant', content: event.error, at: Date.now() })
-      }
       this.emit(event)
       if (!running.abort.signal.aborted && isSubscriptionHardStop(error)) hardStop = error
     } finally {
@@ -1343,69 +1318,6 @@ export class Fairy extends Service {
     if (parentRunning.abort.signal.aborted) throw new Error('Stopped')
     if (hardStop) throw hardStop
     return { task: child.id, role: role.id, ...report }
-  }
-
-  private async runAntigravity(agents: AgentSessionsService, parent: string, child: FairySession, running: Running, prompt: string): Promise<TaskReport> {
-    const { signal } = running.abort
-    const session = child.id
-    const events = agents.sendTurn({
-      key: { botId: 'fairy', platform: 'console', channelType: 'direct', channelId: parent, userId: 'fairy', agentId: ANTIGRAVITY_ROLE.id },
-      input: { text: prompt },
-      session: { permissionPolicy: 'ask-bridge', mode: 'default', workspaceScopeId: `fairy-${parent}` },
-      signal,
-      onPermissionRequest: async ({ requestId, action, target, detail }) => {
-        if (signal.aborted) return 'deny'
-        if (running.approvals.mode === 'full') return 'allow'
-        const input = { action, target, ...(detail && { detail }) }
-        const approved = await this.requestApproval(session, running, requestId, { name: ANTIGRAVITY_PERMISSION, input, risk: 'dangerous' })
-        return approved === true && !signal.aborted ? 'allow' : 'deny'
-      },
-    })
-    let text = ''
-    let error: string | undefined
-    // Agent Sessions may time out an approval before Fairy does. Retire the card as soon as
-    // the stream resumes, even if the agent exits without another event.
-    const clearApproval = () => {
-      for (const resolve of running.confirms.values()) resolve(false)
-    }
-    try {
-      for await (const event of events) {
-        clearApproval()
-        switch (event.type) {
-          case 'thinking_delta':
-            this.emit({ session, type: 'reasoning', text: event.text })
-            break
-          case 'text_delta':
-            text += event.text
-            this.emit({ session, type: 'delta', text: event.text })
-            break
-          case 'tool_start': {
-            const action = `antigravity.${event.name}`
-            const call = { id: event.callId, name: action, arguments: JSON.stringify(event.input ?? {}) }
-            child.messages.push({ role: 'assistant', content: '', toolCalls: [call], at: Date.now() })
-            this.emit({ session, type: 'tool-call', id: event.callId, action, input: event.input, risk: 'write' })
-            break
-          }
-          case 'tool_end': {
-            const content = event.error || JSON.stringify(event.output ?? null)
-            child.messages.push({ role: 'tool', toolCallId: event.callId, content: truncate(content), isError: !!event.error, at: Date.now() })
-            this.emit({ session, type: 'tool-result', id: event.callId, ok: !event.error, ...(event.error ? { error: event.error } : { result: event.output }) })
-            break
-          }
-          case 'completed':
-            text = event.text || text
-            break
-          case 'error':
-            error = event.message || event.code
-            break
-        }
-      }
-    } finally {
-      clearApproval()
-    }
-    signal.throwIfAborted()
-    const summary = error ? (text ? `${text}\n\n${error}` : error) : text || 'Completed.'
-    return { status: error ? 'failed' : 'done', summary, findings: [], changes: [] }
   }
 
   /**
@@ -1428,10 +1340,8 @@ export class Fairy extends Service {
       ...(attached.refs.length ? { refs: attached.refs } : {}),
       at: Date.now(),
     })
-    // An ACP turn can decline a pending permission, but cannot read a new message mid-turn.
-    const recipients = helpers.filter(helper => !helper.external)
-    running.queue.push(item(steerNote(recipients.length ? 'helper-told' : 'own')))
-    for (const helper of recipients) helper.queue.push(item(steerNote('helper')))
+    running.queue.push(item(steerNote(helpers.length ? 'helper-told' : 'own')))
+    for (const helper of helpers) helper.queue.push(item(steerNote('helper')))
     for (const turn of [running, ...helpers]) {
       for (const resolve of [...turn.confirms.values()]) resolve('replied')
     }
@@ -1491,8 +1401,6 @@ export class Fairy extends Service {
    * keeps asking unless everything is allowed.
    */
   private policyFor(settings: FairySettings, info: Pick<ActionInfo, 'name' | 'risk'>, input: unknown, mode: ApprovalMode): ToolPolicy {
-    // ACP requests have no local action whose risk can be evaluated by the registry.
-    if (info.name === ANTIGRAVITY_PERMISSION) return mode === 'full' ? 'auto' : 'confirm'
     const set = settings.toolPolicy[info.name]
     if (set === 'off') return 'off'
     const policy = set ?? this.home.actions.approval(info.name, input) ?? defaultPolicy(info.risk)
@@ -1572,8 +1480,12 @@ export class Fairy extends Service {
       handler: async ({ id }) => {
         const { tools, system, ...session } = await this.session(id)
         const role = session.role ? this.roles().find((item) => item.id === session.role) : undefined
-        const now = new Set((role ? await this.roleTools(role) : await this.tools()).map((tool) => tool.name))
-        const toolsStale = tools.length !== now.size || tools.some((tool) => !now.has(tool.name))
+        // A retired helper is read-only. Its tools cannot go stale against Fairy's own tools.
+        let toolsStale = false
+        if (role || !session.role) {
+          const now = new Set((role ? await this.roleTools(role) : await this.tools()).map((tool) => tool.name))
+          toolsStale = tools.length !== now.size || tools.some((tool) => !now.has(tool.name))
+        }
         return { ...session, messages: session.messages.map(({ raw, ...message }: any) => message), running: this.running.has(id), toolsStale }
       },
     })

@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { needsMcpApproval } from '../../../plugins/console/src/mcp-risk'
 import { startInstance, type TestInstance, waitFor } from './helpers/instance'
 
 let app: TestInstance
@@ -54,5 +55,17 @@ describe('terminal plugin', () => {
     const { trace } = await app.call('flows.test', { id: created.id, text: 'uptime' })
     const step = trace.steps.find((item: any) => item.nodeId === 'run')
     expect(step.outputs.stdout).toMatch(/^\[test run, not executed\] local \w+: echo '?uptime'?$/)
+  })
+
+  it('keeps restricted nodes editor-only and treats running their tests as sensitive over MCP', async () => {
+    const actions = app.ctx.actions
+    const draft = { ...flow('echo test'), enabled: false, bots: [] }
+    await expect(actions.call('flows.create', draft, { kind: 'mcp' })).rejects.toThrow(/MCP cannot add/)
+    const { id } = await app.call('flows.create', draft)
+    for (const name of ['flows.test', 'flows.tests.generate', 'flows.tests.run', 'flows.preview', 'flows.update']) {
+      expect(needsMcpApproval(app.ctx, actions.get(name)!, { id, edges: draft.edges }), name).toBe(true)
+    }
+    await expect(actions.call('flows.test', { id, text: 'uptime', override: { nodeId: 'run', config: {} } }, { kind: 'mcp' }))
+      .rejects.toThrow(/editor/)
   })
 })

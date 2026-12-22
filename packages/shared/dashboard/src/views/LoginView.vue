@@ -30,7 +30,8 @@ async function submit() {
   error.value = ''
   try {
     if (await login(token.value.trim())) {
-      router.replace(typeof route.query.next === 'string' ? route.query.next : '/overview')
+      const next = typeof route.query.next === 'string' ? route.query.next : '/overview'
+      router.replace(next === '/settings/agents' && route.hash.startsWith('#pair=') ? next + route.hash : next)
     } else {
       error.value = t('login.wrong')
     }

@@ -1,7 +1,11 @@
 import { readFileSync } from 'node:fs'
-import { type ActionInfo, type Context, field, fromToolName, MCP_PATH, MushinError, type Risk, toErrorPayload, toToolName, z } from '@mushinjs/core'
+import { type ActionInfo, type Context, field, fromToolName, MCP_PATH, MushinError, toErrorPayload, toToolName, z } from '@mushinjs/core'
 import type {} from '@cordisjs/plugin-server'
 import type {} from '@mushinjs/plugin-fairy'
+import { deviceAllows, deviceResult, deviceTarget } from './mcp-scope'
+import { listOptions, listPage, listSchemas } from './mcp-list'
+import { mcpPreview, needsMcpApproval } from './mcp-risk'
+import { isLocalRequest } from './pairing'
 
 /** The MCP versions this server speaks, newest first. */
 export const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']
@@ -10,7 +14,7 @@ const VERSION: string = JSON.parse(readFileSync(new URL('../package.json', impor
 
 /** The tools listed directly; every other allowed action is reached through `search_tools` and `call_tool`. */
 export const DEFAULT_TOOLS = [
-  'system.info', 'logs.recent', 'plugins.list',
+  'system.info', 'logs.recent', 'plugins.list', 'skills.list', 'skills.get',
   'bots.list', 'bots.get', 'bots.logs', 'bots.messages', 'bots.sandbox',
   'flows.list', 'flows.get', 'flows.create', 'flows.update', 'flows.test', 'flows.runs', 'flows.route', 'flows.nodeTypes',
 ]
@@ -21,14 +25,12 @@ export const CALL_TOOL = 'call_tool'
 /** Longest tool result, in characters; longer ones are cut with a note. */
 const MAX_RESULT_CHARS = 60_000
 
-type ToolPolicy = 'auto' | 'confirm' | 'off'
-
 export { MCP_PATH }
 
 /** The console settings for the MCP server; they sit beside the console's own in its config. */
 export const mcpConfigFields = {
-  mcp: z.boolean().default(true).meta(field('MCP server', 'Serve the actions at /mcp for AI tools such as Claude Code, with the admin token and Fairy\'s tool policy', {
-    'zh-CN': { title: 'MCP 服务端', description: '在 /mcp 向 Claude Code 等 AI 工具提供 action，使用管理员令牌并遵守 Fairy 的工具策略' },
+  mcp: z.boolean().default(true).meta(field('MCP server', 'Serve actions at /mcp to paired local devices and administrators, subject to the tool policy.', {
+    'zh-CN': { title: 'MCP 服务端', description: '允许已配对的本机设备和管理员通过 /mcp 调用获准使用的工具。' },
   })),
   mcpTools: z.array(z.string()).default(DEFAULT_TOOLS).meta(field('MCP listed tools', 'Actions listed as MCP tools of their own. The others are found with search_tools and run with call_tool, which keeps the list short for the model.', {
     'zh-CN': { title: 'MCP 直接列出的工具', description: '单独列为 MCP 工具的 action。其余的通过 search_tools 查找、call_tool 调用，让模型看到的工具列表保持简短。' },
@@ -43,6 +45,24 @@ export interface McpConfig {
   tools: string[]
   /** List every allowed action. */
   all: boolean
+}
+
+export interface McpDevice {
+  id: string
+  client: string
+  device: string
+  botIds: string[]
+  allowControl: boolean
+  skillNames?: string[]
+}
+
+export interface McpDevices {
+  authenticate(token: string): Promise<McpDevice | undefined>
+}
+
+interface McpRequest {
+  device?: McpDevice
+  recheck: () => Promise<McpDevice | boolean | undefined>
 }
 
 interface JsonRpcRequest {
@@ -61,16 +81,15 @@ class RpcError extends Error {
 
 interface ToolInfo {
   action: ActionInfo
-  policy: ToolPolicy
 }
 
 /**
- * Serves the actions over MCP (Streamable HTTP, JSON responses), so the AI tool a user opens in the app folder
- * can manage the instance. It needs the admin token and follows Fairy's tool policy: tools turned off are not
- * offered, and tools that ask first wait for an answer in the dashboard.
+ * Serves actions over MCP (Streamable HTTP, JSON responses). Paired clients get the
+ * intersection of their grant and the instance tool policy. Admin clients use the latter.
  */
 export class McpServer {
-  constructor(private home: Context, public config: McpConfig, private authenticate: (token: string) => Promise<boolean>) {}
+  constructor(private home: Context, public config: McpConfig, private authenticate: (token: string) => Promise<boolean>,
+    private devices?: McpDevices) {}
 
   /** Adds the routes; they go away with the console. */
   serve() {
@@ -84,10 +103,27 @@ export class McpServer {
         return
       }
       const token = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '')
-      if (!token || !(await this.authenticate(token))) {
+      let caller: McpRequest
+      if (token.startsWith('mcp_at_')) {
+        if (!isLocalRequest(req)) {
+          res.status = 403
+          res.json(rpcError(null, -32000, 'Local bridge required'))
+          return
+        }
+        const devices = this.devices
+        const device = await devices?.authenticate(token)
+        if (!device || !devices) {
+          res.status = 401
+          res.json(rpcError(null, -32001, 'Unauthorized: check the device connection'))
+          return
+        }
+        caller = { device, recheck: () => devices.authenticate(token) }
+      } else if (!token || !(await this.authenticate(token))) {
         res.status = 401
-        res.json(rpcError(null, -32001, 'Unauthorized: send the admin token from .env as "Authorization: Bearer <token>"'))
+        res.json(rpcError(null, -32001, 'Unauthorized: a valid MCP credential is required'))
         return
+      } else {
+        caller = { recheck: () => this.authenticate(token) }
       }
       let message: JsonRpcRequest
       try {
@@ -110,7 +146,7 @@ export class McpServer {
         res.text('')
         return
       }
-      const response = await this.handle(message)
+      const response = await this.handle(message, caller)
       res.status = 200
       res.headers.set('content-type', 'application/json')
       res.json(response)
@@ -139,9 +175,9 @@ export class McpServer {
   }
 
   /** Answers one request. */
-  async handle(message: JsonRpcRequest) {
+  async handle(message: JsonRpcRequest, caller?: McpRequest) {
     try {
-      return { jsonrpc: '2.0', id: message.id, result: await this.dispatch(message.method, message.params ?? {}) }
+      return { jsonrpc: '2.0', id: message.id, result: await this.dispatch(message.method, message.params ?? {}, caller) }
     } catch (error) {
       if (error instanceof RpcError) return rpcError(message.id ?? null, error.code, error.message)
       this.home.logger('mcp-server').warn(error)
@@ -149,7 +185,7 @@ export class McpServer {
     }
   }
 
-  private async dispatch(method: string, params: any) {
+  private async dispatch(method: string, params: any, caller?: McpRequest) {
     switch (method) {
       case 'initialize': {
         const asked = typeof params.protocolVersion === 'string' ? params.protocolVersion : undefined
@@ -157,15 +193,17 @@ export class McpServer {
           protocolVersion: asked && PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: 'mushin', title: 'Mushin.js', version: VERSION },
-          instructions: this.instructions(),
+          instructions: caller?.device
+            ? 'Only authorized tools are available. Use skills__list and skills__get for offline guides, bots__list for status. Starting or stopping a bot requires dashboard approval.'
+            : this.instructions(),
         }
       }
       case 'ping':
         return {}
       case 'tools/list':
-        return { tools: await this.listTools() }
+        return { tools: await this.listTools(caller?.device) }
       case 'tools/call':
-        return this.callTool(String(params.name ?? ''), params.arguments ?? {})
+        return this.callTool(String(params.name ?? ''), params.arguments ?? {}, caller)
       default:
         throw new RpcError(-32601, `Unknown method: ${method}`)
     }
@@ -176,31 +214,42 @@ export class McpServer {
       'This server is a running Mushin.js instance: a QQ chatbot framework with bots, conversation flows, plugins and Fairy, its built-in assistant.',
       'Its tools are Mushin.js actions; a tool name is the action name with "." written as "__" (bots__list is bots.list).',
       `Only some tools are listed. Use ${SEARCH_TOOL} to find the others by what they do, then run them with ${CALL_TOOL}.`,
-      'Tools marked dangerous, and any the user set to ask first, wait for the user to approve them in the dashboard.',
+      'Use listed tools directly. Review the result before retrying. A successful write is not a read-back or a runtime test. Continue long lists with nextOffset.',
+      'Keep drafts disabled and unassigned. Changes to live flows, sending messages, loading code and other high-risk operations need dashboard approval.',
       'Secrets are kept in .env and show up only as ${NAME} references: never ask the user to paste a key into a tool call when they can put it in .env.',
-      'An app folder made with create-mushin has skills in .claude/skills/ (mushin-flows, mushin-plugin-dev, mushin-troubleshoot, mushin-operations): read the matching SKILL.md before such a job. Its AGENTS.md (or CLAUDE.md, GEMINI.md and the like) says where the app, its data and the Mushin.js packages are.',
+      'Read skills/<name>/SKILL.md in the app directory or use skills__list and skills__get. Once you have the guide you can disconnect and develop locally.',
     ].join('\n')
   }
 
-  /** Every action this server may run, with its policy. Turned-off and dashboard-only actions are left out. */
-  async tools(): Promise<ToolInfo[]> {
+  /** Share Fairy's disabled tools. MCP approval depends on the effect of the particular call. */
+  async tools(device?: McpDevice): Promise<ToolInfo[]> {
     const fairy = this.home.get('fairy')
-    const policies = new Map((await fairy?.policies() ?? []).map((item) => [item.name, item.policy as ToolPolicy]))
-    return this.home.actions.list()
-      .filter((action) => action.fairy && !action.client && !action.name.startsWith('fairy.'))
-      .map((action) => ({ action, policy: policies.get(action.name) ?? defaultPolicy(action.risk) }))
-      .filter((tool) => tool.policy !== 'off')
+    const disabled = new Set((await fairy?.policies() ?? []).filter(item => item.policy === 'off').map(item => item.name))
+    const tools: ToolInfo[] = []
+    for (const action of this.home.actions.list()) {
+      if (!action.fairy || action.client || action.name.startsWith('fairy.')) continue
+      if (disabled.has(action.name)) continue
+      if (device) {
+        if (!deviceAllows(device, action.name)) continue
+        if (action.name === 'bots.list') action.description = 'List authorized bots with name, id, enabled state and connection status.'
+        if (action.name === 'flows.list') action.description = 'List flow summaries for flows assigned exclusively to authorized bots.'
+      }
+      const schema = listSchemas.get(action.name)
+      if (schema) action.inputSchema = schema
+      tools.push({ action })
+    }
+    return tools
   }
 
-  async listTools() {
-    const tools = await this.tools()
-    const listed = this.config.all ? tools : tools.filter((tool) => this.config.tools.includes(tool.action.name))
+  async listTools(device?: McpDevice) {
+    const tools = await this.tools(device)
+    const listed = this.config.all || device ? tools : tools.filter((tool) => this.config.tools.includes(tool.action.name))
     return [
       ...listed.map(describeTool),
       {
         name: SEARCH_TOOL,
         title: 'Search Mushin.js tools',
-        description: `Find Mushin.js tools that are not listed, by words of what they do (e.g. "knowledge base", "permissions", "provider"). Returns each tool's name, description, risk and input schema; run one with ${CALL_TOOL}.`,
+        description: 'Find available tools by name or description. Use an already listed tool directly. An empty query returns the authorized names and risks.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -226,8 +275,8 @@ export class McpServer {
     ]
   }
 
-  async search(query: string, limit = 10) {
-    const tools = await this.tools()
+  async search(query: string, limit = 10, device?: McpDevice) {
+    const tools = await this.tools(device)
     const words = query.toLowerCase().split(/\s+/).filter(Boolean)
     if (!words.length) return { tools: tools.map((tool) => ({ name: toToolName(tool.action.name), risk: tool.action.risk })) }
     const scored = tools
@@ -243,37 +292,83 @@ export class McpServer {
     return { tools: scored.map(({ tool }) => ({ ...describeTool(tool), risk: tool.action.risk })) }
   }
 
-  async callTool(tool: string, args: Record<string, any>): Promise<ToolResult> {
+  async callTool(tool: string, args: Record<string, any>, caller?: McpRequest): Promise<ToolResult> {
     try {
-      if (tool === SEARCH_TOOL) return textResult(await this.search(String(args.query ?? ''), Number(args.limit) || 10))
-      if (tool === CALL_TOOL) {
+      while (tool === CALL_TOOL) {
         if (typeof args.name !== 'string' || !args.name) throw new MushinError('invalid_input', `${CALL_TOOL} needs the name of a tool`)
-        if (args.name === SEARCH_TOOL || args.name === CALL_TOOL) return this.callTool(args.name, args.input ?? {})
-        return await this.run(args.name, args.input ?? {})
+        tool = args.name
+        args = args.input ?? {}
       }
-      return await this.run(tool, args)
+      if (tool === SEARCH_TOOL) return textResult(await this.search(String(args.query ?? ''), Number(args.limit) || 10, caller?.device))
+      return await this.run(tool, args, caller)
     } catch (error) {
       const payload = toErrorPayload(error)
       return { content: [{ type: 'text' as const, text: `${payload.code}: ${payload.message}` }], isError: true }
     }
   }
 
-  private async run(tool: string, input: unknown) {
-    const action = tool.includes('.') ? tool : fromToolName(tool)
-    const found = (await this.tools()).find((item) => item.action.name === action)
-    if (!found) throw new MushinError('not_found', `No tool "${tool}" here. Find tools with ${SEARCH_TOOL}; tools the user turned off are not offered.`)
-    if (found.policy === 'confirm') await this.approve(found.action, input)
-    const result = await this.home.actions.call(action, input, { kind: 'mcp' })
-    return textResult(result ?? { ok: true })
+  private async run(tool: string, args: unknown, caller?: McpRequest) {
+    const name = tool.includes('.') ? tool : fromToolName(tool)
+    let device = caller?.device
+    const found = (await this.tools(device)).find(item => item.action.name === name)
+    if (!found) throw new MushinError('not_found', `Tool "${tool}" unavailable for this connection. Check its scope and enabled tools with ${SEARCH_TOOL}.`)
+    const page = listOptions(name, args)
+    const input = page ? {} : args
+    let target: string | undefined
+    let outcome = 'denied'
+    let approval = false
+    try {
+      if (device) target = deviceTarget(device, name, input)
+      approval = needsMcpApproval(this.home, found.action, input)
+      if (approval) {
+        await this.approve(found.action, input, device)
+        if (!(await this.tools(device)).some(tool => tool.action.name === name)) {
+          throw new MushinError('forbidden', 'This tool is no longer available.')
+        }
+      }
+      if (caller && (device || approval)) {
+        const current = await caller.recheck()
+        if (!current || (device && (current === true || current.id !== device.id))) {
+          throw new MushinError('forbidden', 'The authorization is no longer valid.')
+        }
+        if (current !== true) {
+          device = current
+          deviceTarget(current, name, input)
+        }
+      }
+      outcome = 'failed'
+      const result = await this.home.actions.call(name, input, { kind: 'mcp' }).catch(error => {
+        if (!device) throw error
+        // Adapter errors may include URLs or private connection details.
+        throw new MushinError('failed', 'The operation failed. Check the resource in the dashboard.')
+      })
+      const visible = device ? deviceResult(device, name, target, result) : result ?? { ok: true }
+      outcome = 'succeeded'
+      if (page && Array.isArray(visible)) return textResult(JSON.stringify(listPage(visible, page, MAX_RESULT_CHARS)), true)
+      if (name === 'skills.get') return textResult(visible, true)
+      return textResult(visible)
+    } finally {
+      if (device || approval) await this.home.storage.append('console/mcp-audit', {
+        timestamp: new Date().toISOString(), deviceId: device?.id, action: name,
+        botId: name.startsWith('bots.') ? target : undefined, approval, outcome,
+      }).catch(() => this.home.logger('mcp-server').warn('Could not record the MCP device action.'))
+    }
   }
 
   /** Asks the user in the dashboard; nothing runs unless they allow it. */
-  private async approve(action: ActionInfo, input: unknown) {
+  private async approve(action: ActionInfo, input: unknown, device?: McpDevice) {
     let answer: any
+    const preview = mcpPreview(this.home, action.name, input)
     try {
-      const shown = JSON.stringify(input ?? {})
+      const requester = device
+        ? `MCP device ${JSON.stringify(truncate(device.device, 48))} (${JSON.stringify(truncate(device.client, 48))})`
+        : 'An AI tool connected over MCP'
       answer = await this.home.actions.call('ui.ask', {
-        question: truncate(`An AI tool connected over MCP wants to run ${action.name}${action.risk === 'dangerous' ? ' (dangerous)' : ''} with ${shown}. Allow it?`, 300),
+        question: truncate(`${requester} wants to run ${action.name} on ${preview.target}. Allow it?`, 300),
+        mcpPreview: { action: action.name, ...preview },
+        ...(device && { mcpDevice: {
+          client: device.client, device: device.device, action: action.name, botId: (input as { id?: string }).id,
+        } }),
         options: [
           { label: 'Allow', description: 'Run it this once' },
           { label: 'Decline', description: 'Do not run it' },
@@ -286,21 +381,15 @@ export class McpServer {
   }
 }
 
-/** The default for a risk level, as Fairy has it: dangerous actions ask first, the rest run. */
-function defaultPolicy(risk: Risk): ToolPolicy {
-  return risk === 'dangerous' ? 'confirm' : 'auto'
-}
-
-function describeTool({ action, policy }: ToolInfo) {
-  const notes: string[] = []
-  if (policy === 'confirm') notes.push(`${action.risk === 'dangerous' ? 'Dangerous: ' : ''}the user must approve it in the dashboard.`)
+function describeTool({ action }: ToolInfo) {
+  const dangerous = action.risk === 'dangerous' || action.name === 'bots.start' || action.name === 'bots.stop'
   return {
     name: toToolName(action.name),
-    description: [action.description, ...notes].join(' '),
+    description: action.description + (dangerous ? ' Requires approval in the dashboard.' : ''),
     inputSchema: { type: 'object', ...action.inputSchema },
     annotations: {
       readOnlyHint: action.risk === 'read',
-      destructiveHint: action.risk === 'dangerous',
+      destructiveHint: dangerous,
     },
   }
 }
@@ -310,9 +399,9 @@ interface ToolResult {
   isError?: boolean
 }
 
-function textResult(value: unknown): ToolResult {
+function textResult(value: unknown, complete = false): ToolResult {
   const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2)
-  return { content: [{ type: 'text', text: truncate(text, MAX_RESULT_CHARS, '… [cut; ask for less, e.g. with a filter or limit]') }] }
+  return { content: [{ type: 'text', text: complete ? text : truncate(text, MAX_RESULT_CHARS, '… [cut; ask for less, e.g. with a filter or limit]') }] }
 }
 
 function truncate(text: string, max: number, note = '…') {

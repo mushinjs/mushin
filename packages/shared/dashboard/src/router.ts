@@ -16,7 +16,7 @@ export const router = createRouter({
     { path: '/flows/:id', component: () => import('./views/FlowEditorView.vue') },
     { path: '/personas', component: () => import('./views/PersonasView.vue') },
     { path: '/knowledge/:id?/:tab(docs|chunks|search|graph|learn|settings)?', component: () => import('./views/KnowledgeView.vue') },
-    { path: '/settings/:section(appearance|features|fairy|about)?/:tab(scenes|skills|mcp|tools|model|styles)?', component: () => import('./views/SettingsView.vue') },
+    { path: '/settings/:section(appearance|features|fairy|agents|about)?/:tab(scenes|skills|mcp|tools|model|styles)?', component: () => import('./views/SettingsView.vue') },
     // Fairy's workspace has a layout of its own, without the dashboard's sidebar.
     { path: '/fairy', component: () => import('./views/FairyWorkspace.vue'), meta: { workspace: true } },
     // The Fairy settings used to be a page of their own.
@@ -29,9 +29,13 @@ export const router = createRouter({
 })
 
 router.beforeEach((to) => {
+  // The one-time pairing code belongs in the fragment, including across a sign-in.
+  if (!connection.token && to.path === '/settings/agents' && to.hash.startsWith('#pair=')) {
+    return { path: '/login', query: { next: to.path }, hash: to.hash }
+  }
   if (!to.meta.public && !connection.token) return { path: '/login', query: { next: to.fullPath } }
   // A sign-in link (#token=...) replaces whatever token is saved.
   if (to.path === '/login' && connection.token && !to.hash.startsWith('#token=')) return '/overview'
 })
 
-router.afterEach((to) => setPage(to.fullPath))
+router.afterEach((to) => setPage(to.hash.startsWith('#pair=') ? to.path : to.fullPath))

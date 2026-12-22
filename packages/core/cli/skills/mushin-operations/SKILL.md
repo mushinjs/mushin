@@ -12,7 +12,8 @@ The app folder holds everything. Know what each part is before touching it:
 | `package.json`, `node_modules/` | The Mushin.js packages. `node_modules/` can always be installed again. |
 | `mushin.config.json` | Which plugins run and their settings. No secrets. |
 | `.env` | Secrets: the admin token, provider keys, bot tokens. Never print, copy or commit it. |
-| `plugins/`, `skills/` | The user's own plugins and skills. |
+| `plugins/` | Local plugin source. |
+| `skills/<name>/SKILL.md` | Official and custom guides for any agent. Include `skills/.mushin-official.json` in backups to preserve the installed versions' checksums. |
 | `data/` | Everything Mushin.js keeps: `mushin.db`, bots, providers, flows, message logs. |
 | `logs/`, `cache/` | Safe to delete. |
 
@@ -33,6 +34,8 @@ Mushin.js is running when `system__info` answers through the mushin MCP tools. T
 5. Ask the user to start it again with `npm start`, then check `plugins__list` for any plugin that is `failed`.
 
 If something is wrong after an upgrade, the copy of the old data folder is in `data/backups/` (see Restore).
+
+Run `npx mushin skills` to restore missing official guides or refresh unmodified ones without starting the instance. For files reported as locally changed, compare the app's copy with the CLI package's `skills/` folder and keep the user's edits. Older client-specific directories remain untouched.
 
 ## Back up
 

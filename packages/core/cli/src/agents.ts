@@ -123,7 +123,7 @@ export function agentGuide(info: AppInfo) {
   const pm = info.packageManager
   const runScript = (script: string) => (pm === 'npm' && script !== 'start' ? `npm run ${script}` : `${pm} ${script}`)
   const npx = pm === 'pnpm' ? 'pnpm exec' : 'npx'
-  const skills = info.skills.map((skill) => `| ${skill.when} | \`${SKILLS_TARGET.split(sep).join('/')}/${skill.name}/SKILL.md\` |`)
+  const skills = info.skills.map((skill) => `| ${skill.when} | \`${SKILLS_TARGET}/${skill.name}/SKILL.md\` |`)
   return `# ${info.name}: a Mushin.js app
 
 [Mushin.js](https://github.com/mushinjs/mushin) is an AI-native chatbot framework for QQ (through any OneBot 11 implementation, such as NapCat), built on [Cordis](https://github.com/cordiverse/cordis). Every feature is a plugin; a dashboard and its built-in assistant, Fairy, configure the rest.
@@ -134,14 +134,14 @@ export function agentGuide(info: AppInfo) {
 - Mushin.js ${info.version}, installed with ${pm} in \`node_modules/@mushinjs/\`. The plugin API and its types are in \`node_modules/@mushinjs/core\`: read them there instead of searching the web, which may describe another version.
 - Dashboard: ${info.url} (\`${runScript('start')}\` prints the sign-in link).
 - Data: \`${info.dataDir}/\`. Secrets: \`.env\`. Settings: \`mushin.config.json\`.
-- Local plugins: ${info.pluginDirs.map((dir) => `\`${dir}/\``).join(', ')}. Your own skills: \`skills/\`.
+- Local plugins: ${info.pluginDirs.map((dir) => `\`${dir}/\``).join(', ')}. Official and custom skills live in \`skills/<name>/SKILL.md\`.
 
 ## How it fits together
 
 - **App plugins** extend Mushin.js itself; **bot plugins** run once per bot, each bot in its own context. Both are Cordis plugins exporting \`name\`, \`inject\`, \`Config\` (zod) and \`apply(ctx, config)\`.
 - **Actions** (\`ctx.actions.define\`) are the one API: the dashboard, Fairy, flows, the HTTP API and the mushin MCP server all call them.
-- **Flows** are graphs of nodes that bots run on messages, events and schedules. They are data, changed through actions, not files.
-- \`.mcp.json\` connects you to the running Mushin.js through \`mushin mcp\`. Start Mushin.js first; dangerous tools wait for approval in the dashboard.
+- **Flows** are graphs of nodes that bots run on messages, events and schedules. Prepare drafts locally and use actions to save changes to the instance.
+- Read skills, write plugin code and draft flows offline. Connect to Mushin.js when you need live state or want to apply a change. High-risk MCP operations require dashboard approval. The app's \`.mcp.json\` uses administrator access, separate from device pairing.
 
 ## Read before the job
 
@@ -152,14 +152,14 @@ ${skills.join('\n')}
 ## Commands
 
 - \`${runScript('start')}\` starts Mushin.js. \`${runScript('upgrade')}\` updates it; stop it first.
-- \`${npx} mushin new plugin <name>\` creates a TypeScript plugin in \`plugins/<name>/\`; \`${runScript('typecheck')}\` checks it.
-- \`${npx} mushin agents\` rewrites this guide; \`${npx} mushin skills\` refreshes the skills.
+- \`${npx} mushin new plugin <name> --no-enable\` writes a TypeScript plugin in \`plugins/<name>/\` without activating it. Check it with \`${runScript('typecheck')}\`.
+- \`${npx} mushin agents\` refreshes this guide. \`${npx} mushin skills\` updates official skills and keeps local changes.
 
 ## Rules
 
 - Never print, copy or commit \`.env\`. A setting refers to a secret as \`\${NAME}\`.
 - Do not edit files under \`${info.dataDir}/\` while Mushin.js runs; use the dashboard or its actions.
-- After changing a plugin, reload it from the Plugins page (or \`plugins.reload\`), or restart Mushin.js.
+- When the user wants the change live, enable or reload the plugin on the Plugins page. Loading a plugin executes its code.
 `
 }
 

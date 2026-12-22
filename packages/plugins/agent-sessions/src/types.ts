@@ -1,5 +1,3 @@
-import type { ProviderErrorCode } from '@mushinjs/plugin-providers'
-
 export interface AgentAttachment {
   kind: 'image' | 'audio' | 'file'
   mimeType: string
@@ -32,7 +30,7 @@ export type AgentEvent =
   | { type: 'tool_end'; callId: string; output?: unknown; error?: string }
   | { type: 'permission_request'; requestId: string; action: string; target: string; detail?: string }
   | { type: 'completed'; text: string; usage?: Record<string, number> }
-  | { type: 'error'; code: ProviderErrorCode | string; message: string }
+  | { type: 'error'; code: string; message: string }
 
 export type AgentPermissionDecision = 'allow' | 'deny'
 

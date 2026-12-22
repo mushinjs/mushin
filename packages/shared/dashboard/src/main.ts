@@ -1,11 +1,14 @@
 import { createPinia } from 'pinia'
-import { createApp } from 'vue'
+import { useConfirm } from '@mushinjs/ui'
+import { createApp, h } from 'vue'
 import { connect, handleClientAction, on } from './api'
 import App from './App.vue'
+import McpApproval from './components/McpApproval.vue'
 import { highlight } from './highlight'
 import { i18n } from './i18n'
 import { router } from './router'
 import { prefs } from './prefs'
+import { useDataStore } from './stores/data'
 import { conversationOf } from './stores/fairy'
 import { workspace } from './stores/workspace'
 import '@mushinjs/ui/theme.css'
@@ -30,7 +33,45 @@ handleClientAction('ui.panel', (input: { kind: 'page' | 'web' | 'status' | 'term
   if (!view) return { ok: true, skipped: true, note: `The user closed the ${input.kind} tab, so it was not opened again; tell them if they need to see it.` }
   return { ok: true, shown: view.kind === 'web' ? view.url : view.path ?? view.kind, note: 'The tab is in the side panel; the user switches to it.' }
 })
-handleClientAction('ui.ask', (input: { question: string; options: { label: string; description?: string }[]; recommended?: number; allowOther?: boolean }, meta) => conversationOf(meta.session).ask({ ...input, ...(meta.session ? { session: meta.session } : {}) }))
+interface AskInput {
+  question: string
+  options: { label: string; description?: string }[]
+  recommended?: number
+  allowOther?: boolean
+  mcpDevice?: { client: string; device: string; action: string; botId?: string }
+  mcpPreview?: { action: string; target: string; parameters: string }
+}
+
+handleClientAction('ui.ask', (input: AskInput, meta) => {
+  const device = input.mcpDevice
+  const preview = input.mcpPreview
+  if (!preview && !device) return conversationOf(meta.session).ask({ ...input, ...(meta.session ? { session: meta.session } : {}) })
+  // Both MCP entry points work without a Fairy model or an open chat.
+  const { t } = i18n.global
+  const bot = device?.botId && useDataStore().bots.find(item => item.id === device.botId)
+  const target = bot ? `${bot.name} (${bot.id})` : preview?.target || device?.botId || ''
+  return new Promise(resolve => {
+    const dialog = useConfirm().warning({
+      title: t('settings.agents.request'),
+      width: preview && preview.parameters.length > 160 ? '680px' : undefined,
+      content: () => h(McpApproval, {
+        action: preview?.action ?? device!.action, target, parameters: preview?.parameters,
+        source: device ? `${device.client} · ${device.device}` : t('settings.agents.admin'),
+      }),
+      maskClosable: false,
+      positiveText: t('settings.agents.once'), negativeText: t('settings.agents.deny'),
+      onPositiveClick: () => finish(0), onClose: () => finish(1),
+    })
+    const off = on('disconnected', () => finish(1))
+    const timer = window.setTimeout(() => finish(1), 15 * 60_000)
+    function finish(choice: number) {
+      window.clearTimeout(timer)
+      off()
+      dialog.destroy()
+      resolve({ choice })
+    }
+  })
+})
 handleClientAction('ui.highlight', ({ target, message, asked }: { target: string; message?: string; asked?: boolean }) => highlight(target, message, { scroll: asked || prefs.fairyOpensPages }))
 
 // A saved token the server no longer accepts (e.g. after `mushin token reset`) leads back to sign-in.

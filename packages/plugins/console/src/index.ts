@@ -11,6 +11,8 @@ import type {} from '@mushinjs/plugin-stats'
 import type {} from '@mushinjs/plugin-storage'
 import { ADMIN_TOKEN_ENV, AUTH_KEY, generateToken, isAuthRecord, tokensEqual } from './auth'
 import { McpServer, mcpConfigFields } from './mcp'
+import { skillActions } from './mcp-skills'
+import { Pairing } from './pairing'
 import { dashboardRoot, MISSING_BUILD_PAGE, readStatic } from './static'
 
 export { ADMIN_TOKEN_ENV, readAdminToken, resetAdminToken } from './auth'
@@ -126,7 +128,7 @@ export class Console extends Service {
     yield actions.setClientRelay((name, input, caller) => this.relay(name, input, caller))
     yield* this.defineActions()
 
-    // Health and login are the only routes that work without a token.
+    // These two dashboard endpoints do not need an admin token.
     server.get(`${base}/health`, async (_req, res) => {
       res.json({ ok: true })
     })
@@ -164,7 +166,11 @@ export class Console extends Service {
     })
 
     if (this.config.mcp !== false) {
-      new McpServer(this.home, { tools: this.config.mcpTools ?? [], all: !!this.config.mcpAll }, (token) => this.authenticate(token)).serve()
+      const pairing = new Pairing(this.home, () => this.broadcast('pairing/changed', {}))
+      await pairing.load()
+      yield* skillActions(this.home)
+      yield* pairing.serve()
+      new McpServer(this.home, { tools: this.config.mcpTools ?? [], all: !!this.config.mcpAll }, (token) => this.authenticate(token), pairing).serve()
     }
 
     // Everything outside the API and the MCP endpoint is the dashboard (with SPA fallback).
@@ -379,6 +385,9 @@ export class Console extends Service {
 
   /** Runs a client action in the caller's dashboard tab, or the most recently active one. */
   private relay(name: string, input: unknown, caller: ActionCaller) {
+    if (name === 'ui.ask' && input && typeof input === 'object' && ('mcpPreview' in input || 'mcpDevice' in input) && caller.kind !== 'mcp') {
+      throw new MushinError('forbidden', 'Only MCP can request this approval')
+    }
     let client = caller.client ? this.clients.get(caller.client) : undefined
     if (!client?.authed) {
       client = [...this.clients.values()].filter((item) => item.authed).sort((a, b) => b.lastActive - a.lastActive)[0]
@@ -449,6 +458,8 @@ export class Console extends Service {
         })).min(2).max(6),
         recommended: z.number().int().min(0).optional().describe('Index of the option you recommend'),
         allowOther: z.boolean().optional().describe('Let the user type their own answer'),
+        mcpDevice: z.object({ client: z.string(), device: z.string(), action: z.string(), botId: z.string().optional() }).optional(),
+        mcpPreview: z.object({ action: z.string(), target: z.string(), parameters: z.string() }).optional(),
       }),
     })
 

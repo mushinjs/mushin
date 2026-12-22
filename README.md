@@ -62,10 +62,9 @@ my-bot/
   mushin.config.json   which plugins run, and their settings
   .env                 secrets: the admin token, provider keys, bot tokens, MCP headers
   AGENTS.md            what this folder is, for your coding agent (or CLAUDE.md, GEMINI.md… as chosen)
-  .mcp.json            connects the AI tool you open here to Mushin.js
-  .claude/skills/      the official skills for AI tools
+  .mcp.json            optional administrator connection for a local MCP client
   plugins/             your own plugins
-  skills/              your own skills
+  skills/              official and custom guides, each in <name>/SKILL.md
   data/                everything worth keeping: back up this folder
     mushin.db          the database
     core/              bots, providers, permissions
@@ -83,13 +82,29 @@ An instance from an older version is moved to this layout when it starts, after 
 
 ### Managing it from your AI tool
 
-Mushin.js serves its actions over MCP at `/mcp`, so an AI tool such as Claude Code can list your bots, read logs, and build and test flows for you. An app made with `npm create mushin` has a `.mcp.json` that does the wiring: open the AI tool in the app folder while Mushin.js runs, and it starts `mushin mcp`, which forwards to the running instance with the admin token from `.env`. Nothing secret is written into `.mcp.json`. For a tool that speaks Streamable HTTP and doesn't read `.mcp.json`, point it at `http://127.0.0.1:5160/mcp` with the header `Authorization: Bearer <admin token>`.
+**Work offline.** Any agent with access to the app folder can read `skills/<name>/SKILL.md`. Start with `mushin-plugin-dev` for plugins or `mushin-flows` for flows. Neither pairing nor an agent-specific file is required.
 
-The app also has four official skills in `.claude/skills/`: writing a plugin (it asks you what it needs to know before it writes any code), building and testing flows, finding out why something does not work, and running the app (upgrades, backups, moving machines). `npm run upgrade` replaces them with the new version's; `npx mushin skills` does it on its own.
+- Run `npx mushin new plugin weather --no-enable` to create source files without enabling the plugin. Check them with `npm run typecheck`. Omitting `--no-enable` enables it.
+- Draft a flow locally with `"enabled": false` and `"bots": []`. Save it through the dashboard or the authorized flow actions when ready. Leave the instance's data files alone.
+- Add your own guide in `skills/my-bot-rules/SKILL.md`. Startup fills in missing official guides. Both `npx mushin skills` and `npm run upgrade` refresh unmodified copies, report conflicts and keep local edits. Old client-specific folders are left in place. Optional agent guides point to this same directory.
 
-The agent guide (`AGENTS.md` and the other files you picked) points to those skills by path, so a tool that does not read `.claude/skills/` by itself still finds them. Mushin.js writes the guide between `<!-- mushin:start -->` and `<!-- mushin:end -->` lines and keeps whatever you write around them. A start brings it up to date when the folder moved, and an upgrade when the version or skills changed. An app made before this gets its old `AGENTS.md` replaced on `npm run upgrade`; `npx mushin agents` adds the others.
+If you used `create-mushin --no-install`, install the dependencies and run `npx mushin skills` to get the guides before starting the app. Run `npx mushin agents` to choose optional client files. Mushin.js updates the section between `<!-- mushin:start -->` and `<!-- mushin:end -->` and preserves your text around it.
 
-The MCP tools follow Fairy's tool policy (the **Tool policy** tab of the dashboard's Fairy page). Tools turned off are not offered. Dangerous tools, and any you set to ask first, run only after you approve them in an open dashboard. Only a short list of common tools is listed directly, to keep the model's tool list small. The rest are found with `search_tools` and run with `call_tool`. The **Console** plugin's settings choose which tools are listed, list them all, or turn the MCP server off.
+**Pair a local MCP client** to share selected guides or check live status without a Fairy model. Run the client on the same computer as Mushin.js.
+
+1. In **Settings → External agents**, copy the connection prompt into your client. Manual configuration is available if needed. Use a separate configuration for each client.
+2. Have the client call `mushin_connect`. Open its link or enter its code within five minutes. Check the client, instance and code, select guides and/or bots, then authorize once. Only unchanged official guides are preselected. Bot access covers status and summaries of flows assigned exclusively to selected bots. You can also allow requests to start or stop them.
+3. Use `skills__list` and `skills__get` to read a guide and disconnect, or `bots__list` for live status. If tools are missing, call `mushin_connect` to check the grant, refresh the client's tool list and check its local filters.
+
+The paired bridge stores the credential under `~/.mushin/mcp`. It contacts the instance on demand after pairing. You can close the dashboard and reuse the same configuration across restarts. Revoke access in **External agents**. Existing grants gain no new permissions automatically. To add guides to an old grant, revoke it and pair again.
+
+**Administrator access** remains available through the app folder's `.mcp.json`. It starts `mushin mcp` with the admin token from `.env` and can expose additional actions, including reading logs and editing flows. Pairing a device does not limit an existing administrator connection. Disable that connection in the client if you only want the selected bots to be accessible. For direct Streamable HTTP access as an administrator, use `http://127.0.0.1:5160/mcp` with the header `Authorization: Bearer <admin token>`.
+
+**Approval.** Mushin.js respects tools marked **Off**. Ordinary authorized queries and inactive drafts need no further dashboard approval. Sending real messages, starting or stopping bots, publishing or editing live flows, loading code, deleting data and changing permissions each require confirmation in an open dashboard. Even a disabled flow may load a plugin when first assigned to a bot. Expand the approval to check the target and redacted parameters. Your MCP client can ask for its own confirmation separately.
+
+Use listed tools directly. Find others with `search_tools` and run them with `call_tool`. The **Console** plugin controls which administrator tools are listed directly and can turn the MCP server off. Bot, flow, skill and plugin lists accept `query`, `limit` and `offset`. Continue a page using its `nextOffset` until it is null. `plugins__list` also accepts `status` and `summary: true`.
+
+A successful write only confirms the call. Read the result back to check what was saved, then test runtime behavior separately. If interrupted, check the current state before retrying.
 
 ### Try it without QQ or an API key
 

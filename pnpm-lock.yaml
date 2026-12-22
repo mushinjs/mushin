@@ -483,9 +483,6 @@ importers:
       '@mushinjs/plugin-flows':
         specifier: workspace:*
         version: link:../flows
-      '@mushinjs/plugin-providers':
-        specifier: workspace:*
-        version: link:../providers
       '@mushinjs/plugin-storage':
         specifier: workspace:*
         version: link:../storage
@@ -577,9 +574,6 @@ importers:
       '@mushinjs/core':
         specifier: workspace:*
         version: link:../../core/core
-      '@mushinjs/plugin-agent-sessions':
-        specifier: workspace:*
-        version: link:../agent-sessions
       '@mushinjs/plugin-providers':
         specifier: workspace:*
         version: link:../providers

@@ -43,6 +43,15 @@ describe('mushin new plugin', () => {
     await newPlugin(baseDir, 'twice')
     await expect(newPlugin(baseDir, 'twice')).rejects.toThrow(/already exists/)
   })
+
+  it('will not create a draft for a package that is already enabled', async () => {
+    const baseDir = await tempDir()
+    const config = JSON.stringify({ plugins: [{ id: 'sample', package: 'mushin-plugin-sample', enabled: true }] })
+    await writeFile(join(baseDir, 'mushin.config.json'), config)
+    await expect(newPlugin(baseDir, 'sample', { enable: false })).rejects.toThrow(/already enabled/)
+    await expect(readFile(join(baseDir, 'plugins/sample/package.json'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await readFile(join(baseDir, 'mushin.config.json'), 'utf8')).toBe(config)
+  })
 })
 
 describe('mushin upgrade', () => {

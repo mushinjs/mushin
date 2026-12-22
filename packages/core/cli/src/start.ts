@@ -223,6 +223,9 @@ function definePluginTemplate(ctx: Context, baseDir: string) {
       const parent = folder ? dirs.find((dir) => dir === resolve(baseDir, folder)) : dirs[0]
       if (!parent) throw new MushinError('invalid_input', `${folder} is not a plugin folder; plugins.folders lists them (${dirs.join(', ')})`)
       const pkg = `mushin-plugin-${name}`
+      if (!enable && manager.entries.some(entry => entry.package === pkg && entry.enabled !== false)) {
+        throw new MushinError('conflict', `A plugin named ${pkg} is already enabled. Choose a new name.`)
+      }
       if ((await manager.catalog(true)).some((item) => item.package === pkg)) throw new MushinError('conflict', `A plugin named ${pkg} is already installed; pick another name`)
       const created = await createPluginFolder(parent, name).catch((error: Error) => {
         throw new MushinError('conflict', error.message)

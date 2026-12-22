@@ -9,23 +9,25 @@ A plugin is a package in `plugins/<name>/` that Mushin.js runs as TypeScript. It
 
 Before writing a plugin, check whether a flow does the job: replies to commands or keywords, branches, LLM answers, schedules and tables are all flow nodes (see the `mushin-flows` skill). Write a plugin when the job needs code: an outside API with its own logic, data processing, or something no node type covers.
 
-## 1. Ask before you write
+You can write and typecheck a plugin with Mushin.js stopped. Read this guide from `skills/mushin-plugin-dev/SKILL.md` or fetch it once over MCP. The installed packages in `node_modules/@mushinjs/` contain the API types for this app.
+
+## 1. Clarify missing requirements
 
 Ask the user these questions, in their language, all in one message. Skip the ones their request already answers. Never guess a group id, a time, a city or an API.
 
 1. **What starts it?** A command such as `/weather`, a keyword, a schedule (what time, which days, which timezone), or an event such as someone joining a group.
-2. **Where does it act?** Which bot (list them with `bots__list`) and which groups or private chats. Offer the groups the bots have seen (`call_tool` with `bots.groupChoices`).
+2. **Where does it act?** Which bot and which groups or private chats. Make these settings configurable. Use `bots__list` or `bots.groupChoices` only when you need live choices and have access.
 3. **What does it send or do?** The exact content and format, and an example of a good reply.
 4. **Where does the data come from?** The service or API, whether it needs a key, and limits such as rate or cost.
 5. **Who may use it?** Everyone, group admins, or only the bot's master.
 6. **What should happen when it fails?** Stay silent, reply with an error, or tell the master.
 7. **Which behaviors are optional?** Each one becomes a switch in the settings (see below).
 
-Then say in two or three sentences what you will build, and wait for a yes.
+## 2. Create an inactive plugin
 
-## 2. Create it
+In the app folder, run `npx mushin new plugin weather --no-enable` (or `pnpm exec mushin new plugin weather --no-enable`). Replace `weather` with a new name that starts with a lowercase letter and contains only lowercase letters, digits and dashes. This writes `plugins/<name>/package.json` and `src/index.ts` without changing `mushin.config.json`. Read the generated example before editing it. Omitting `--no-enable` registers the plugin to run at startup.
 
-Call `plugins__new` with the name (lowercase letters, digits and dashes) and, when the user keeps plugins in another plugin folder, that folder from `plugins__folders`. It writes `<folder>/<name>/package.json` and `src/index.ts` and turns the plugin on. When Mushin.js is not running, `npx mushin new plugin <name>` in the app folder does the same in `plugins/`. Read the generated `src/index.ts` first: it shows the shape of a plugin with one action.
+When using an authorized MCP connection instead, `plugins.new` with `{ "name": "weather", "enable": false }` creates just the files. Omitting `enable` turns the plugin on immediately. If you lack file access, prepare the source as a draft. Editing an already active plugin may trigger a reload and execute the changes.
 
 Set `mushin.category` in `package.json` so the Plugins page lists it in the right group: `adapter` (connects a chat platform), `provider` (model provider), `ai` (agents, knowledge, tools for Fairy), `feature` (something bots and flows use; the usual choice), `core` (what Mushin.js itself runs on), `example` or `bundle` (an integration pack). Bot plugins are listed together whatever their category. Without one, a plugin that adds bot adapters shows under adapters and any other under "Other".
 
@@ -121,8 +123,8 @@ Images in the message are sent to the model with it; a model that cannot read im
 
 ## 4. Check it
 
-1. `npm run typecheck` (or `pnpm run typecheck`) passes.
-2. Reload the plugin: `plugins__list` shows its entry id; run `plugins__reload` (or `call_tool` with `plugins.reload`) and `{ "id": "<entry id>" }`. A reload runs the files as they are now, without a restart. `plugins__list` must then show it `active`. If it shows `failed`, read the error and `logs__recent` with tag `plugin`.
+1. Run `npm run typecheck` (or `pnpm run typecheck`). For an offline draft, stop here. Report the files changed and the checks performed, and make clear that activation and runtime testing are still pending.
+2. When the user wants to run it, enable the plugin on the Plugins page or use the authorized `plugins.enable` action. To reload an existing plugin, use `plugins.reload` with its entry id. Confirm the resulting status with `plugins__list`. If it shows `failed`, read the error and `logs__recent` with tag `plugin`.
 3. Try it without touching real groups. Use the sandbox bot of the Demo plugin when there is one (`plugins__list`, then `bots__sandbox` to write as its test user, and `bots__messages` to read the reply). A chat command must be turned on for that bot first (`bots.plugins.enable`). When there is no reply, `bots.runs` shows whether the plugin handled the message and the error it hit. Call your `…Now` action against the sandbox bot. A command can also be checked with `bots.commands.run` without a target, which only previews it.
 4. Turn each switch off and on once (`plugins.configure`) and check that the behavior follows it.
 5. Tell the user what you built, which settings it has, what goes into `.env`, and how to try it for real.

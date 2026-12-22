@@ -34,7 +34,7 @@ describe('Fairy helpers', () => {
     const [main, child, report, after] = llm.requests.slice(start)
     expect(toolNames(main)).toContain(DELEGATE_TOOL)
     const delegate = main.tools.find((tool: any) => tool.function.name === DELEGATE_TOOL).function
-    expect(delegate.parameters.properties.role.enum).toEqual(['debug', 'setup', 'builder', 'developer', 'antigravity'])
+    expect(delegate.parameters.properties.role.enum).toEqual(['debug', 'setup', 'builder', 'developer'])
     // Without the Terminal plugin the developer cannot work; the listing says what to turn on.
     expect(delegate.description).toContain('- developer (not available yet: turn on @mushinjs/plugin-terminal first (plugins__enable), after asking the user)')
     // The helper has its own prompt and tools: read-only ones and the report, never delegation.
@@ -108,9 +108,39 @@ describe('Fairy helpers', () => {
     expect(llm.requests.at(-1).messages.at(-1).content).toContain('No role "nobody"; roles: debug, setup, builder')
   })
 
+  it('keeps retired helper history readable without advertising or rerunning the old role', async () => {
+    const parent = await app.ctx.fairy.createSession()
+    const delegate = parent.tools.find((tool) => tool.name === DELEGATE_TOOL)!
+    delegate.parameters.properties.role.enum.push('antigravity')
+    delegate.description += '\n- antigravity: Run the external CLI'
+    await app.ctx.storage.set(`fairy/${parent.id}`, parent)
+    const child = {
+      id: 'retired-helper', role: 'antigravity', parent: { session: parent.id, call: 'old-call' },
+      title: 'Old task', createdAt: 10, updatedAt: 20, tools: [],
+      messages: [{ role: 'assistant', content: 'Saved report', at: 20 }],
+    }
+    await app.ctx.storage.set(`fairy/${child.id}`, child)
+    expect(await app.call('fairy.preview', { id: child.id })).toMatchObject({ messages: [{ text: 'Saved report' }] })
+    expect(await app.call('fairy.session', { id: child.id })).toMatchObject({ parent: child.parent, messages: child.messages, toolsStale: false })
+    await expect(app.call('fairy.send', { session: child.id, text: 'repeat' })).rejects.toMatchObject({ code: 'not_found' })
+
+    const start = llm.requests.length
+    llm.enqueue(
+      { toolCalls: [{ name: DELEGATE_TOOL, arguments: { role: 'antigravity', task: 'repeat' } }] },
+      { text: 'That helper is unavailable.' },
+    )
+    await app.call('fairy.send', { session: parent.id, text: 'repeat the last task' })
+    const [request, response] = llm.requests.slice(start)
+    const updated = request.tools.find((tool: any) => tool.function.name === DELEGATE_TOOL).function
+    expect(updated.parameters.properties.role.enum).not.toContain('antigravity')
+    expect(updated.description).not.toContain('antigravity')
+    expect(response.messages.at(-1).content).toContain('No role "antigravity"')
+    expect(await app.ctx.storage.get(`fairy/${child.id}`)).toEqual(child)
+  })
+
   it('lists the roles with their tools, and takes roles from plugins', async () => {
     const roles = await app.call<any[]>('fairy.roles.list')
-    expect(roles.map((role) => role.id)).toEqual(['debug', 'setup', 'builder', 'developer', 'antigravity'])
+    expect(roles.map((role) => role.id)).toEqual(['debug', 'setup', 'builder', 'developer'])
     // The developer writes files, which needs the Terminal plugin; without it Fairy does not offer that helper.
     expect(roles.find((role) => role.id === 'developer')).toMatchObject({ ready: false, needs: ['files.write', 'files.edit', 'plugins.new'] })
     const builder = roles.find((role) => role.id === 'builder')

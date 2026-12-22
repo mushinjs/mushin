@@ -539,18 +539,23 @@ export class FlowService extends Service {
     })
   }
 
+  /** Simulations and tests can execute editor-only nodes if their plugin allows it. */
+  hasRestrictedNodes(id: string) {
+    return this.get(id).nodes.some(node => this.types.get(node.type)?.restricted)
+  }
+
   /**
-   * Refuses Fairy changes to restricted nodes (such as terminal commands): new ones, and changed
+   * Refuses agent changes to restricted nodes (such as terminal commands): new ones, and changed
    * config or inputs of existing ones. Removing them and moving them is fine.
    */
-  private checkRestricted(nodes: NodeInput[] | undefined, before: FlowNode[]) {
+  private checkRestricted(nodes: NodeInput[] | undefined, before: FlowNode[], caller: 'fairy' | 'mcp') {
     const same = (a: unknown, b: unknown) => stableJson(a ?? {}) === stableJson(b ?? {})
     for (const node of nodes ?? []) {
       const type = this.types.get(node.type)
       if (!type?.restricted) continue
       const old = node.id ? before.find((item) => item.id === node.id) : undefined
       if (old && old.type === node.type && same(old.config, node.config) && same(old.inputs, node.inputs)) continue
-      throw new MushinError('forbidden', `Fairy cannot add or change "${node.type}" nodes${node.id ? ` (${node.id})` : ''}; ask the user to do it in the flow editor`)
+      throw new MushinError('forbidden', `${caller === 'fairy' ? 'Fairy' : 'MCP'} cannot add or change "${node.type}" nodes${node.id ? ` (${node.id})` : ''}. Ask the user to do it in the flow editor.`)
     }
   }
 
@@ -1752,7 +1757,7 @@ export class FlowService extends Service {
       risk: 'write',
       input: z.object(flowFields),
       handler: (input, caller) => {
-        if (caller.kind === 'fairy') this.checkRestricted(input.nodes, [])
+        if (caller.kind === 'fairy' || caller.kind === 'mcp') this.checkRestricted(input.nodes, [], caller.kind)
         return this.create({ ...input, source: { kind: caller.kind === 'fairy' ? 'fairy' : 'user' } })
       },
     })
@@ -1763,7 +1768,7 @@ export class FlowService extends Service {
       risk: 'write',
       input: idInput.extend(z.object(flowFields).partial().shape),
       handler: ({ id, ...patch }, caller) => {
-        if (caller.kind === 'fairy') this.checkRestricted(patch.nodes, this.get(id).nodes)
+        if (caller.kind === 'fairy' || caller.kind === 'mcp') this.checkRestricted(patch.nodes, this.get(id).nodes, caller.kind)
         return this.update(id, patch)
       },
     })
@@ -1813,6 +1818,7 @@ export class FlowService extends Service {
       }),
       handler: ({ id, ...input }, caller) => {
         if (!input.event && !input.schedule && !input.text && !input.sample) throw new MushinError('invalid_input', 'Give text, event, schedule or sample')
+        if (caller.kind === 'mcp' && input.override) throw new MushinError('forbidden', 'Node overrides are only available in the flow editor.')
         // Only someone in the editor can answer a breakpoint.
         if (caller.kind !== 'api') delete input.breakpoints
         return this.test(id, input)

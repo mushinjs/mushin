@@ -38,9 +38,11 @@ describe('agent guide', () => {
     expect(text).toContain(dir)
     expect(text).toContain('pnpm start')
     expect(text).toContain('pnpm exec mushin new plugin')
+    expect(text).toContain('--no-enable')
+    expect(text).not.toContain('.claude/skills/')
     expect(text).toContain('`plugins/`, `../shared/`')
     for (const name of ['mushin-plugin-dev', 'mushin-flows', 'mushin-troubleshoot', 'mushin-operations']) {
-      expect(text).toContain(`.claude/skills/${name}/SKILL.md`)
+      expect(text).toContain(`\`skills/${name}/SKILL.md\``)
     }
     // The main guide stays short; the details are in the skills.
     expect(text.split('\n').length).toBeLessThan(60)

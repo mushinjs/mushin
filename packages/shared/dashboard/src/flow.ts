@@ -187,7 +187,7 @@ export const flowTemplates: FlowTemplate[] = [
       { id: 'guard', type: 'logic.permission', config: { allow: ['master'] } },
       { id: 'limit', type: 'logic.rateLimit', config: { limit: 5, seconds: 60, per: 'user' } },
       { id: 'quota', type: 'logic.dailyQuota', config: { times: 50, per: 'user' } },
-      { id: 'agent', type: 'agent.chat', config: { agentId: 'antigravity', sessionScope: 'user', permissionPolicy: 'deny-all' } },
+      { id: 'agent', type: 'agent.chat', config: { agentId: 'antigravity', sessionScope: 'user' } },
       { id: 'reply', type: 'action.reply', inputs: { text: '{{agent.reply}}' } },
     ],
     edges: [

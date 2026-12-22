@@ -113,13 +113,13 @@ export function unwrapPlugin(mod: any): Plugin {
 }
 
 /** JSON Schema of a plugin's zod `Config`, if it has one. */
-export function pluginSchema(plugin: Plugin): JsonSchema | undefined {
+export function pluginSchema(plugin: Plugin | Plugin.Runtime): JsonSchema | undefined {
   const config = (plugin as any).Config
   if (config && typeof config === 'object' && '_zod' in config) return toJsonSchema(config)
 }
 
 /** The top-level config fields a plugin marks as secret, with `field(…, { secret: true })`. */
-export function secretFields(plugin: Plugin): string[] {
+export function secretFields(plugin: Plugin | Plugin.Runtime): string[] {
   const properties: Record<string, JsonSchema> = pluginSchema(plugin)?.properties ?? {}
   return Object.keys(properties).filter((key) => properties[key]?.['x-secret'] === true)
 }
@@ -667,14 +667,18 @@ export class PluginManager extends Service {
     return entry
   }
 
-  async describe(entry: PluginEntry) {
+  async describe(entry: PluginEntry, mcp = false) {
     const catalog = await this.findPackage(entry.package)
+    // Importing a local module can run an edited draft, even when its entry is disabled.
+    const runtimeOnly = mcp && catalog?.local !== false
     let configSchema: JsonSchema | undefined
     let secrets: string[] = []
     try {
-      const plugin = await this.loadPlugin(entry.package)
-      configSchema = pluginSchema(plugin)
-      secrets = secretFields(plugin)
+      const plugin = runtimeOnly ? this.fibers.get(entry.id)?.runtime : await this.loadPlugin(entry.package)
+      if (plugin) {
+        configSchema = pluginSchema(plugin)
+        secrets = secretFields(plugin)
+      }
     } catch {}
     configSchema ??= knownSchemas[entry.package]
     const report = dependencyReport(this.graphNow(), entry.package)
@@ -682,7 +686,7 @@ export class PluginManager extends Service {
       id: entry.id,
       package: entry.package,
       enabled: entry.enabled !== false,
-      config: maskSecrets(entry.config ?? {}, secrets),
+      config: runtimeOnly && !configSchema ? {} : maskSecrets(entry.config ?? {}, secrets),
       configSchema,
       manifest: catalog?.manifest ?? knownManifests[entry.package],
       version: catalog?.version,
@@ -720,7 +724,7 @@ export class PluginManager extends Service {
       description: 'List app plugin entries with their status (active, pending, failed, disabled) and config.',
       risk: 'read',
       input: z.object({}),
-      handler: () => Promise.all(this.entries.map((entry) => this.describe(entry))),
+      handler: (_, caller) => Promise.all(this.entries.map((entry) => this.describe(entry, caller.kind === 'mcp'))),
     })
 
     yield actions.define({

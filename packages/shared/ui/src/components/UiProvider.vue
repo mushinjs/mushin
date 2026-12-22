@@ -71,7 +71,7 @@ function removeToast(id: number) {
   <AlertDialogRoot v-for="item in feedback.confirms" :key="item.id" :open="true" @update:open="(open) => !open && negative(item)">
     <AlertDialogPortal>
       <AlertDialogOverlay class="mu-modal-mask" @click="item.maskClosable !== false && (item.onMaskClick?.(), negative(item))" />
-      <AlertDialogContent class="mu-modal mu-confirm" :class="`mu-confirm--${item.type}`" :style="{ width: '420px' }">
+      <AlertDialogContent class="mu-modal mu-confirm" :class="`mu-confirm--${item.type}`" :style="{ width: item.width ?? '420px' }">
         <div class="mu-confirm__head">
           <span class="mu-confirm__icon" :class="confirmIcon[item.type]" />
           <AlertDialogTitle class="mu-modal__title">{{ item.title }}</AlertDialogTitle>

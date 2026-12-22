@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '../components/PageHeader.vue'
 import SettingsAbout from '../components/settings/SettingsAbout.vue'
+import SettingsAgents from '../components/settings/SettingsAgents.vue'
 import SettingsFairy from '../components/settings/SettingsFairy.vue'
 import SettingsAppearance from '../components/settings/SettingsAppearance.vue'
 import SettingsFeatures from '../components/settings/SettingsFeatures.vue'
@@ -39,10 +40,20 @@ const narrow = computed(() => width.value < 720)
       <TabPane name="fairy" :tab="t('settings.sections.fairy')" data-fairy-target="settings.fairy">
         <SettingsFairy />
       </TabPane>
+      <TabPane name="agents" :tab="t('settings.sections.agents')">
+        <SettingsAgents />
+      </TabPane>
       <TabPane name="about" :tab="t('settings.sections.about')" data-fairy-target="settings.about">
         <SettingsAbout />
       </TabPane>
     </Tabs>
   </div>
 </template>
+
+<style scoped>
+@media (max-width: 719px) {
+  .page > .mu-tabs > :deep(.mu-tabs__bar) { overflow-x: auto; }
+  .page > .mu-tabs > :deep(.mu-tabs__bar > .mu-tabs__list) { min-width: max-content; gap: 14px; }
+}
+</style>
 

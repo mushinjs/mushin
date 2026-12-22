@@ -26,6 +26,7 @@ const props = defineProps<{ embedded?: boolean }>()
 
 const { t, locale } = useI18n()
 const route = useRoute()
+const pairingPage = computed(() => route.path === '/settings/agents')
 const router = useRouter()
 const data = useDataStore()
 const fairy = useFairyStore()
@@ -36,6 +37,10 @@ const { isDark } = useTheme()
 
 const width = ref(window.innerWidth)
 const onResize = () => {
+  if (pairingPage.value) {
+    if (width.value >= 1100 && window.innerWidth < 1100) fairy.open = false
+    if (width.value >= 800 && window.innerWidth < 800) collapsed.value = true
+  }
   width.value = window.innerWidth
   if (dockLayout.mode === 'floating') Object.assign(dockLayout.float, clampFloat())
 }
@@ -54,6 +59,7 @@ function readCollapsed() {
 }
 const collapsed = ref(readCollapsed())
 watch(collapsed, (value) => {
+  if (pairingPage.value && window.innerWidth < 800) return
   try {
     localStorage.setItem(SIDEBAR_KEY, value ? 'collapsed' : 'expanded')
   } catch {}
@@ -195,7 +201,8 @@ let checkedSetup = false
 watch(() => data.loadedProviders, (loaded) => {
   if (!loaded || checkedSetup) return
   checkedSetup = true
-  if (!data.providers.length && route.path !== '/setup') router.replace('/setup')
+  // Local MCP pairing does not need a model. Preserve the agent's confirmation link.
+  if (!data.providers.length && route.path !== '/setup' && !pairingPage.value) router.replace('/setup')
 }, { immediate: true })
 
 // The menu is grouped by what each page is for: building bots, the resources they use, and the system.
@@ -309,7 +316,7 @@ function onAccount(key: string) {
             <span v-else class="crumb current" aria-current="page">{{ crumb.label }}</span>
           </template>
         </nav>
-        <span v-if="!connection.connected" class="offline">{{ t('layout.reconnecting') }}</span>
+        <span v-if="!connection.connected && !(pairingPage && width < 520)" class="offline">{{ t('layout.reconnecting') }}</span>
         <button type="button" class="search-button" :aria-label="t('search.title')" data-fairy-target="search.open" @click="searching = true">
           <span class="i-lucide-search search-icon" />
           <span class="search-label">{{ t('search.button') }}</span>

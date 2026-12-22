@@ -647,7 +647,7 @@ export class BotManager extends Service {
    * The plugins a bot can turn on: every installed bot plugin, then each app plugin with chat commands (`kind: 'app'`),
    * with whether it is on for this bot and whether it is turned off for the whole project.
    */
-  async plugins(id: string) {
+  async plugins(id: string, mcp = false) {
     const record = this.get(id)
     const graph = await this.home.manager.graph()
     const apps = this.chatApps()
@@ -667,23 +667,27 @@ export class BotManager extends Service {
           status: enabled && commands ? 'active' : 'disabled',
         }
       })
-    return [...await this.botPlugins(id, graph), ...appEntries]
+    return [...await this.botPlugins(id, graph, mcp), ...appEntries]
   }
 
-  private async botPlugins(id: string, graph: DependencyGraph) {
+  private async botPlugins(id: string, graph: DependencyGraph, mcp: boolean) {
     const record = this.get(id)
     const runtime = this.runtimes.get(id)
     const catalog = graph.catalog.filter((entry) => entry.manifest.kind === 'bot')
     return Promise.all(catalog.map(async (entry) => {
       const configured = record.plugins.find((item) => item.package === entry.package)
+      const fiber = runtime?.plugins.get(entry.package)
+      // A read through MCP must never import a local draft just to discover its schema.
+      const runtimeOnly = mcp && entry.local
       let configSchema
       let secrets: string[] = []
       try {
-        const plugin = await this.home.manager.loadPlugin(entry.package)
-        configSchema = pluginSchema(plugin)
-        secrets = secretFields(plugin)
+        const plugin = runtimeOnly ? fiber?.runtime : await this.home.manager.loadPlugin(entry.package)
+        if (plugin) {
+          configSchema = pluginSchema(plugin)
+          secrets = secretFields(plugin)
+        }
       } catch {}
-      const fiber = runtime?.plugins.get(entry.package)
       const report = dependencyReport(graph, entry.package)
       const missing = this.missingApps(report.requires)
       const projectOff = this.projectOff.has(entry.package)
@@ -696,7 +700,7 @@ export class BotManager extends Service {
         version: entry.version,
         manifest: entry.manifest,
         enabled: !!configured?.enabled,
-        config: maskSecrets(configured?.config ?? {}, secrets),
+        config: runtimeOnly && !configSchema ? {} : maskSecrets(configured?.config ?? {}, secrets),
         configSchema,
         status,
         error: runtime?.pluginErrors.get(entry.package) ?? (status === 'missing' ? describeMissing(missing) : fiberError(fiber)),
@@ -1409,7 +1413,7 @@ export class BotManager extends Service {
       description: 'List the plugins a bot can turn on, with whether each is on for this bot: every installed bot plugin (kind bot, with its config and status), then each app plugin that adds chat commands (kind app, with its commands). projectOff means it is turned off for the whole project, so it does not run even where it is on.',
       risk: 'read',
       input: idInput,
-      handler: ({ id }) => this.plugins(id),
+      handler: ({ id }, caller) => this.plugins(id, caller.kind === 'mcp'),
     })
 
     yield actions.define({

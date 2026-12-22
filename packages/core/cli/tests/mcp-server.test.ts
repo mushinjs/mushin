@@ -65,6 +65,10 @@ describe('MCP server', () => {
     expect(names).toEqual(expect.arrayContaining(['bots__list', 'flows__test', 'search_tools', 'call_tool']))
     // Fairy's own tools and dashboard-only actions are not offered.
     expect(names.some((name) => name.startsWith('fairy__') || name.startsWith('ui__'))).toBe(false)
+    // Even the legacy administrator bridge cannot approve pairing requests through its tools.
+    const all = JSON.parse((await tool('search_tools')).text).tools
+    expect(all.some((item: { name: string }) => item.name.startsWith('pairing__'))).toBe(false)
+    expect((await tool('call_tool', { name: 'pairing.list' })).isError).toBe(true)
     // Tools not listed directly are found and run through search and call.
     expect(names).not.toContain('providers__types')
     const found = JSON.parse((await tool('search_tools', { query: 'provider types' })).text)

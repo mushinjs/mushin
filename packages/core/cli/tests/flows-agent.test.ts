@@ -129,11 +129,14 @@ describe('external agent flows', () => {
   it('shares a session across users only within the same group and routes agent errors', async () => {
     const agent = registerAgent('group-agent')
     const config = { agentId: agent.agentId, sessionScope: 'channel' }
+    const [chat] = await app.call('flows.nodeTypes', { types: ['agent.chat'] })
+    expect(chat.configSchema.properties).not.toHaveProperty('permissionPolicy')
     const flow = await app.call('flows.create', {
       name: 'Group agent', bots: [botId],
       nodes: [
         { id: 'trigger', type: 'trigger.message', config: { when: 'group' } },
-        { id: 'agent', type: 'agent.chat', config },
+        // Older flows could select a reserved MCP option. They still run with all permissions denied.
+        { id: 'agent', type: 'agent.chat', config: { ...config, permissionPolicy: 'allow-scoped-mcp' } },
         { id: 'reply', type: 'action.reply', inputs: { text: '{{agent.reply}}' } },
         { id: 'failed', type: 'action.reply', inputs: { text: '{{agent.error}}' } },
         { id: 'command', type: 'trigger.keyword', config: { when: 'group', keywords: ['/reset'], mode: 'exact' }, priority: 10, intercept: 'flow' },
@@ -143,6 +146,7 @@ describe('external agent flows', () => {
     })
     expect(flow.issues).toEqual([])
     expect((await say(flow.id, '42', 'one', '500')).replies).toEqual(['session-1 one'])
+    expect(agent.createSession.mock.calls[0][0].permissionPolicy).toBe('deny-all')
     expect((await say(flow.id, '7', 'two', '500')).replies).toEqual(['session-1 two'])
     expect(agent.resumeSession).toHaveBeenCalledExactlyOnceWith('session-1', expect.anything())
     expect((await say(flow.id, '42', 'three', '501')).replies).toEqual(['session-2 three'])

@@ -86,15 +86,19 @@ export async function createPluginFolder(parent: string, name: string) {
 }
 
 /**
- * Creates `plugins/<name>/` in an instance and adds the plugin to `mushin.config.json`, so it runs on the next start.
+ * Creates `plugins/<name>/`. Unless enable is false, also register it for the next start.
  * Returns the folder and the package name.
  */
-export async function newPlugin(baseDir: string, name: string) {
+export async function newPlugin(baseDir: string, name: string, options: { enable?: boolean } = {}) {
   if (PLUGIN_NAME.test(name) && existsSync(join(baseDir, 'plugins', name))) throw new Error(`plugins/${name} already exists`)
-  const { dir, package: pkg } = await createPluginFolder(join(baseDir, 'plugins'), name)
   const configPath = join(baseDir, 'mushin.config.json')
   // A new app has no config until its first start: begin with the essential plugins.
   const config = await readJson<InstanceConfig>(configPath) ?? essentialConfig()
+  if (options.enable === false && config.plugins.some(entry => entry.package === `mushin-plugin-${name}` && entry.enabled !== false)) {
+    throw new Error(`mushin-plugin-${name} is already enabled in mushin.config.json. Choose a new name.`)
+  }
+  const { dir, package: pkg } = await createPluginFolder(join(baseDir, 'plugins'), name)
+  if (options.enable === false) return { dir, package: pkg, added: false }
   let added = false
   if (!config.plugins.some((entry) => entry.package === pkg)) {
     const ids = new Set(config.plugins.map((entry) => entry.id))

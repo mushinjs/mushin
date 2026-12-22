@@ -53,13 +53,11 @@ try {
     '',
     'Done. Next:',
     ...(cd === '.' ? [] : [`  cd ${cd.includes(' ') ? JSON.stringify(cd) : cd}`]),
-    ...(values['no-install'] ? [`  ${run} install`] : []),
+    ...(values['no-install'] ? [`  ${run} install`, `  ${pm === 'npm' ? 'npx' : 'pnpm exec'} mushin skills`] : []),
     `  ${run} start`,
     '',
     'Open the sign-in link it prints, then follow Quick setup in the dashboard.',
-    values['no-install']
-      ? `After installing, "${pm === 'npm' ? 'npx' : 'pnpm exec'} mushin agents" writes AGENTS.md and the like, which explain the folder to your coding agent.`
-      : 'AGENTS.md (or the file you picked for your coding agent) explains the folder to it.',
+    'Any coding agent can read official and custom guides in skills/<name>/SKILL.md without starting Mushin.js.',
   ].join('\n'))
 } catch (error) {
   console.error((error as Error).message)

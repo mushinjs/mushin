@@ -11,7 +11,7 @@ import { AGENT_FILES, defaultAgentIds, parseAgentIds, refreshAgentFiles, writeAg
 import { mcpConfig, runBridge } from './mcp'
 import { multiSelect } from './prompt'
 import { appPackageManager, appPackages, CLI_VERSION, newPlugin, run, upgradeCommand, upgradeTag } from './scaffold'
-import { installSkills, SKILLS_TARGET } from './skills'
+import { installSkills, SKILLS_SOURCE, SKILLS_TARGET } from './skills'
 import { essentialConfig, instanceDirs, LOG_LEVEL_ENV, LOG_LEVELS, migrateConfig, parseLogLevel, start } from './start'
 import { testCommand } from './test'
 
@@ -23,16 +23,18 @@ Commands:
   token reset     Create a new admin token for the dashboard
   test            Run the saved test cases of every flow, offline; exits with 1 when one fails
   migrate         Move a data folder from an older version to the current layout (start does this too)
-  new plugin <name>
-                  Create a TypeScript plugin in plugins/<name> and turn it on
+  new plugin <name> [--no-enable]
+                  Create a TypeScript plugin in plugins/<name>. Use --no-enable to write only the files.
   upgrade         Update the @mushinjs packages of this app, then migrate its data; stop Mushin.js first
-  mcp             An MCP server over stdio for the AI tool in this folder; it forwards to the running Mushin.js
-  skills          Put the official skills for AI tools into .claude/skills/, replacing older copies
+  mcp             Connect an MCP client over stdio using local pairing or this instance's admin configuration
+  skills          Install or update official skills in skills/, keeping local changes
   agents          Write the guide for coding agents (AGENTS.md, CLAUDE.md…); asks which files unless --files is given
 
 Options:
   -d, --dir <path>   Instance directory (default: the current directory, or ./instance if it holds one)
   -p, --port <port>  Override the server port
+  --pair <origin>    mcp: pair with a local Mushin.js dashboard using a device credential
+  --client <id>      mcp: public client ID from the dashboard's pairing configuration
   --log-level <level>
                      start: what the terminal shows, ${LOG_LEVELS.join(', ')} (default: info while starting,
                      then warn; also ${LOG_LEVEL_ENV} in the shell or .env)
@@ -49,10 +51,13 @@ const { values, positionals } = parseArgs({
   options: {
     dir: { type: 'string', short: 'd' },
     port: { type: 'string', short: 'p' },
+    pair: { type: 'string' },
+    client: { type: 'string' },
     help: { type: 'boolean', short: 'h' },
     flow: { type: 'string' },
     json: { type: 'boolean' },
     'dry-run': { type: 'boolean' },
+    'no-enable': { type: 'boolean' },
     tag: { type: 'string' },
     files: { type: 'string' },
     'log-level': { type: 'string' },
@@ -140,13 +145,31 @@ function printSignIn(info: SignInInfo, dir: string) {
 const [command = 'start', sub] = positionals
 const baseDir = instanceDir()
 
+async function syncSkills(update = false) {
+  const { added, updated, kept } = await installSkills(baseDir, { update })
+  if (update) {
+    const changed = [...added.map((name) => `added ${name}`), ...updated.map((name) => `updated ${name}`)]
+    console.log(changed.length ? `${SKILLS_TARGET}: ${changed.join(', ')}.` : 'No official skills changed.')
+  }
+  if (kept.length) console.warn(`Kept local files in ${SKILLS_TARGET}/ (${kept.join(', ')}). Compare them with the official copies in ${SKILLS_SOURCE}.`)
+  if (added.length && ['.claude', '.agents'].some(dir => existsSync(join(baseDir, dir, 'skills')))) {
+    console.log('Older client-specific skill folders were left untouched. Keep your custom skills in skills/<name>/SKILL.md.')
+  }
+}
+
 if (values.help) {
   console.log(usage)
+} else if (values['no-enable'] && (command !== 'new' || sub !== 'plugin')) {
+  console.error('Use --no-enable with mushin new plugin <name>.')
+  process.exit(1)
+} else if (command !== 'mcp' && (values.pair !== undefined || values.client !== undefined)) {
+  console.error('Pairing flags require the mcp command: mushin mcp --pair <origin> --client <id>.')
+  process.exit(1)
 } else if (command === 'start') {
   // An app made before the official skills existed gets them; ones already there are left as they are.
   // The agent guide names the folder and version, so it follows a move or an upgrade.
   if ((await appPackages(baseDir))?.length) {
-    await installSkills(baseDir).catch(() => {})
+    await syncSkills().catch(error => console.warn(`Could not install official skills. ${error.message}`))
     await refreshAgentFiles(baseDir).catch(() => {})
   }
   let logLevel
@@ -283,18 +306,17 @@ if (values.help) {
     process.exit(1)
   }
   try {
-    const created = await newPlugin(baseDir, name)
+    const created = await newPlugin(baseDir, name, { enable: !values['no-enable'] })
     console.log(`Created ${relative(process.cwd(), created.dir) || '.'} (${created.package}).`)
-    console.log(created.added ? 'It is turned on in mushin.config.json and starts with Mushin.js; a running Mushin.js picks it up after a restart.' : 'It is already listed in mushin.config.json.')
+    if (values['no-enable']) console.log('Only the source files were created. The app configuration is unchanged.')
+    else console.log(created.added ? 'It is turned on in mushin.config.json and starts with Mushin.js; a running Mushin.js picks it up after a restart.' : 'It is already listed in mushin.config.json.')
     console.log(`Edit src/index.ts, then check it with "${appPackageManager(baseDir)} run typecheck".`)
   } catch (error) {
     console.error((error as Error).message)
     process.exit(1)
   }
 } else if (command === 'skills') {
-  const { added, updated } = await installSkills(baseDir, { overwrite: true })
-  const changed = [...added.map((name) => `added ${name}`), ...updated.map((name) => `updated ${name}`)]
-  console.log(changed.length ? `${SKILLS_TARGET}: ${changed.join(', ')}.` : `The official skills in ${SKILLS_TARGET} are up to date.`)
+  await syncSkills(true)
   // The guide lists the skills, so it changes with them.
   const guides = await refreshAgentFiles(baseDir, { legacy: true })
   if (guides.length) console.log(`Updated the agent guide in ${guides.join(', ')}.`)
@@ -319,7 +341,16 @@ if (values.help) {
   if (!ids.length) console.log('No agent files chosen.')
   else console.log(written.length ? `Wrote the agent guide to ${written.join(', ')}.` : 'The agent guide is up to date.')
 } else if (command === 'mcp') {
-  await runBridge({ baseDir, port: values.port ? Number(values.port) : undefined })
+  if (sub !== undefined) {
+    console.error('Use "mushin mcp" or "mushin mcp --pair <origin> --client <id>".')
+    process.exit(1)
+  }
+  try {
+    await runBridge({ baseDir, port: values.port ? Number(values.port) : undefined, pair: values.pair, client: values.client })
+  } catch (error) {
+    console.error((error as Error).message)
+    process.exit(1)
+  }
 } else if (command === 'upgrade') {
   const packages = await appPackages(baseDir)
   if (!packages?.length) {
@@ -334,7 +365,7 @@ if (values.help) {
     // The new version decides the layout, so its own CLI moves the data.
     const bin = join(baseDir, 'node_modules', '@mushinjs', 'cli', 'bin', 'mushin.js')
     if (existsSync(join(baseDir, CONFIG)) && existsSync(bin)) await run(process.execPath, [bin, 'migrate', '--dir', baseDir], baseDir)
-    // The new version's skills replace the old ones.
+    // The new CLI updates only unmodified official skills.
     if (existsSync(bin)) await run(process.execPath, [bin, 'skills', '--dir', baseDir], baseDir)
     const after = await readJson<{ version: string }>(join(baseDir, 'node_modules', '@mushinjs', 'cli', 'package.json'))
     // Apps made before the MCP server get the file that connects their AI tool to it.

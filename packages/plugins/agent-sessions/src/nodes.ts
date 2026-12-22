@@ -20,11 +20,6 @@ const chatConfig = sessionConfig.extend({
     { 'zh-CN': { title: '模式', options: { default: '默认', plan: '规划' } } },
     { options: { default: 'Default', plan: 'Plan' } },
   )),
-  permissionPolicy: z.enum(['deny-all', 'allow-scoped-mcp']).default('deny-all').meta(field(
-    'Permission policy', undefined,
-    { 'zh-CN': { title: '权限策略', options: { 'deny-all': '全部拒绝', 'allow-scoped-mcp': '仅允许授权范围内的 MCP' } } },
-    { options: { 'deny-all': 'Deny all', 'allow-scoped-mcp': 'Allow scoped MCP only' } },
-  )),
   workspaceScope: z.string().optional().meta(field('Workspace name', 'Leave blank for a separate workspace per session.', {
     'zh-CN': { title: '工作区名称', description: '留空时，每个会话使用独立的工作区。' },
   })),
@@ -109,7 +104,8 @@ export function agentChatNode(service: AgentSessionsService): ActionNodeType<z.o
             model: config.model?.trim() || undefined,
             effort: config.effort?.trim() || undefined,
             mode: config.mode,
-            permissionPolicy: config.permissionPolicy,
+            // Bot flows have no approval handler. Older saved policies cannot grant device access.
+            permissionPolicy: 'deny-all',
             workspaceScopeId: config.workspaceScope?.trim() || undefined,
           },
           signal,

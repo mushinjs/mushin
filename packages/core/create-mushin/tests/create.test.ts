@@ -108,6 +108,15 @@ describe('create-mushin', () => {
       expect(result).toMatchObject({ version: '1.0.0', warning: expect.stringMatching(/offline/) })
     })
 
+    it('does not require every default plugin to share a new CLI version when offline', async () => {
+      const result = await resolveVersions({ version: '1.1.0', packument: async () => { throw new Error('offline') } })
+      const files = appFiles('offline', result.version, 'npm', result.plugins)
+      expect(JSON.parse(files['package.json']).dependencies).toMatchObject({
+        '@mushinjs/cli': '^1.1.0', '@mushinjs/core': '^1.1.0',
+        '@mushinjs/plugin-storage': '^1.0.0', '@mushinjs/plugin-market': '^1.0.0',
+      })
+    })
+
     it('fails when nothing usable is published', async () => {
       await expect(resolveVersion({ version: '9.0.0', packument: registry({}) })).rejects.toThrow(/No published version/)
     })

@@ -1,12 +1,12 @@
 import { createInterface } from 'node:readline'
 import { join } from 'node:path'
 import { type InstanceConfig, MCP_PATH, readAdminToken, readJson } from '@mushinjs/core'
+import { pairedBridge } from './mcp-pair'
 import { DEFAULT_PORT } from './start'
 
 /**
- * `mushin mcp`: an MCP server over stdio for AI tools started in the app folder. It forwards every message to
- * the running instance's `/mcp` endpoint with the admin token from `.env`, so the tool's own config holds no
- * secret. While Mushin.js is not running it still answers, says so, and tells the tool when the tools are back.
+ * `mushin mcp` serves stdio for either a paired client or an administrator in the app folder.
+ * Paired clients contact the instance on demand. The original admin bridge also watches for startup.
  */
 
 /** The `/mcp` URL of an instance, from its config file. */
@@ -18,7 +18,7 @@ export async function mcpEndpoint(baseDir: string, port?: number) {
   return { base, url: `${base}${MCP_PATH}` }
 }
 
-interface Message {
+export interface Message {
   jsonrpc: '2.0'
   id?: string | number | null
   method?: string
@@ -27,36 +27,82 @@ interface Message {
 
 export interface BridgeOptions {
   baseDir: string
+  /** Local origin and public profile ID supplied by the dashboard. Either flag excludes admin mode. */
+  pair?: string
+  client?: string
+  /** Override the user-private device directory for an isolated test. */
+  credentialDir?: string
   /** The port Mushin.js runs on, when it was started with --port. */
   port?: number
   input?: NodeJS.ReadableStream
   write?: (line: string) => void
-  /** How often to look for a stopped instance, in ms. */
+  /** Override the pairing interval or the administrator bridge's startup check, in ms. */
   pollInterval?: number
 }
 
 export async function runBridge(options: BridgeOptions) {
-  const { baseDir } = options
   const write = options.write ?? ((line: string) => process.stdout.write(line + '\n'))
   const send = (message: unknown) => write(JSON.stringify(message))
+  const paired = options.pair !== undefined || options.client !== undefined
+  const bridge = paired ? await pairedBridge(options, send) : await adminBridge(options, send)
+  const lines = createInterface({ input: options.input ?? process.stdin, crlfDelay: Infinity })
+  const pending = new Set<Promise<void>>()
+  try {
+    for await (const line of lines) {
+      if (!line.trim()) continue
+      let message: Message
+      try {
+        message = JSON.parse(line)
+      } catch {
+        send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Each line must be one JSON-RPC message' } })
+        continue
+      }
+      if (!message || typeof message !== 'object' || Array.isArray(message)) {
+        send({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid request' } })
+        continue
+      }
+      const task = bridge.handle(message).finally(() => pending.delete(task))
+      pending.add(task)
+    }
+    await Promise.all(pending)
+  } finally {
+    bridge.close()
+  }
+}
+
+export interface Bridge {
+  handle(message: Message): Promise<void>
+  close(): void
+}
+
+/** Only this original, instance-local mode may read the instance's admin credentials. */
+async function adminBridge(options: BridgeOptions, send: (message: unknown) => void): Promise<Bridge> {
+  const { baseDir } = options
   const { base, url } = await mcpEndpoint(baseDir, options.port)
   let token = process.env.MUSHIN_ADMIN_TOKEN || readAdminToken(baseDir)
   let initialized = false
   let watching: NodeJS.Timeout | undefined
-
   const down = `Mushin.js is not running at ${base}. Ask the user to start it with "npm start" (or "pnpm start") in ${baseDir}; its tools appear here once it runs.`
 
-  /** After a failed request, waits for the instance and tells the tool to list the tools again. */
+  // Unlike paired clients, admin clients have no local connection tool to call while offline.
   const watch = () => {
     if (watching || !initialized) return
-    watching = setInterval(async () => {
-      const up = await fetch(`${base}/api/health`).then((response) => response.ok, () => false)
-      if (!up) return
-      clearInterval(watching)
-      watching = undefined
-      send({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' })
-    }, options.pollInterval ?? 3000)
-    watching.unref?.()
+    let delay = options.pollInterval ?? 3000
+    const check = async () => {
+      const up = await fetch(`${base}/api/health`, { redirect: 'error', signal: AbortSignal.timeout(3000) })
+        .then(response => response.ok, () => false)
+      if (!watching) return
+      if (up) {
+        watching = undefined
+        send({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' })
+      } else {
+        delay = Math.min(delay * 2, 30_000)
+        watching = setTimeout(check, delay)
+        watching.unref()
+      }
+    }
+    watching = setTimeout(check, delay)
+    watching.unref()
   }
 
   const post = (message: Message) => fetch(url, {
@@ -87,8 +133,8 @@ export async function runBridge(options: BridgeOptions) {
   }
 
   const handle = async (message: Message) => {
-    const isRequest = message.id !== undefined && message.id !== null && typeof message.method === 'string'
     if (message.method === 'initialize') initialized = true
+    const isRequest = message.id !== undefined && message.id !== null && typeof message.method === 'string'
     let response: Response
     try {
       response = await post(message)
@@ -118,22 +164,7 @@ export async function runBridge(options: BridgeOptions) {
     send(reply)
   }
 
-  const lines = createInterface({ input: options.input ?? process.stdin, crlfDelay: Infinity })
-  const pending = new Set<Promise<void>>()
-  for await (const line of lines) {
-    if (!line.trim()) continue
-    let message: Message
-    try {
-      message = JSON.parse(line)
-    } catch {
-      send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Each line must be one JSON-RPC message' } })
-      continue
-    }
-    const task = handle(message).finally(() => pending.delete(task))
-    pending.add(task)
-  }
-  await Promise.all(pending)
-  if (watching) clearInterval(watching)
+  return { handle, close() { clearTimeout(watching); watching = undefined } }
 }
 
 /** The `.mcp.json` of an app: the tool starts the bridge from the app folder, and no token is written down. */

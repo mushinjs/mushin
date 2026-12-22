@@ -34,6 +34,7 @@ export interface ToastHandle {
 
 export interface ConfirmOptions {
   title?: string
+  width?: string
   /** Text, or a render function for richer content such as a list. */
   content?: string | (() => VNodeChild)
   positiveText?: string
