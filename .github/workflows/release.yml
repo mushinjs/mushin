@@ -59,6 +59,16 @@ jobs:
           set -o pipefail
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          # Recover the interrupted 0.4.0 batch independently of the optional 0.1.1
+          # plugins. This affects only the runner's checkout, including git-tag.
+          node --input-type=module <<'NODE'
+          import { readFileSync, writeFileSync } from 'node:fs'
+          for (const dir of ['plugins/agent-sessions', 'plugins/agent-antigravity', 'providers/chatgpt']) {
+            const path = `packages/${dir}/package.json`
+            const pkg = JSON.parse(readFileSync(path, 'utf8'))
+            if (pkg.version === '0.1.1') writeFileSync(path, JSON.stringify({ ...pkg, private: true }, null, 2) + '\n')
+          }
+          NODE
           pnpm exec tsx scripts/publish.ts
           # Recover missing tags after an interrupted run or a manual first publish.
           pnpm changeset git-tag
@@ -83,4 +93,6 @@ jobs:
             exit 0
           fi
           pnpm exec tsx scripts/release-notes.ts --from-log publish.log "$VERSION" > release-notes.md
+          echo >> release-notes.md
+          echo 'Agent Sessions, Antigravity and the ChatGPT provider ship separately. Apps using these plugins should wait for 0.1.1 of each installed plugin before switching.' >> release-notes.md
           gh release create "v$VERSION" --title "Mushin.js $VERSION" --notes-file release-notes.md --target "$GITHUB_SHA"
