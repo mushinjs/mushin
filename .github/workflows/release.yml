@@ -1,10 +1,8 @@
 name: Release
 
-# On every push to main that carries changesets:
-#   - the "Version Packages" pull request is opened or updated.
-# When the "Version Packages" pull request is merged (leaving no changesets on main):
-#   - only the packages whose new version is not on npm yet are published to `latest` (scripts/publish.ts);
-#   - a GitHub Release is created when `@mushinjs/cli` is published.
+# Maintainers run pnpm changeset version locally and push the reviewed versions to main.
+# Pending changesets prevent publication. Once they are consumed, only missing versions
+# are published to npm. A CLI release also creates a GitHub Release.
 #
 # Publishes with npm Trusted Publishing: npm accepts this workflow's GitHub identity (OIDC), so there is
 # no npm token to store, expire or pass two-factor checks. Every package names this repository and
@@ -20,7 +18,6 @@ concurrency:
 
 permissions:
   contents: write
-  pull-requests: write
   id-token: write
 
 jobs:
@@ -41,20 +38,18 @@ jobs:
       - run: pnpm build
       - run: pnpm test:pack
 
-      - name: Open or update the Version Packages pull request
+      - name: Check for pending changesets
         id: changesets
-        uses: changesets/action@v1
-        with:
-          version: pnpm changeset version
-          title: Version Packages
-          commit: 'chore: version packages'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          pnpm changeset status --output "$RUNNER_TEMP/changesets.json"
+          count=$(node -p "require(process.argv[1]).changesets.length" "$RUNNER_TEMP/changesets.json")
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          if [ "$count" -gt 0 ]; then
+            echo "::notice::Run pnpm changeset version locally and push the reviewed versions to main to publish."
+          fi
 
-      # With no changesets left, main holds the versions of a merged Version Packages pull request:
-      # publish only the packages npm does not have yet to `latest`, and push their git tags.
       - name: Publish to latest
-        if: steps.changesets.outputs.hasChangesets == 'false'
+        if: steps.changesets.outputs.count == '0'
         run: |
           set -o pipefail
           git config user.name 'github-actions[bot]'
@@ -69,7 +64,7 @@ jobs:
       # A release of Mushin.js (the CLI carries its version) gets a GitHub Release whose notes collect
       # the changes of every package published in this run; the dashboard's update banner shows them.
       - name: Create the GitHub Release
-        if: steps.changesets.outputs.hasChangesets == 'false'
+        if: steps.changesets.outputs.count == '0'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

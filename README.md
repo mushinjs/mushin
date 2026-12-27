@@ -303,7 +303,7 @@ Inside the repository the packages run from their TypeScript sources through tsx
 
 ### Releasing
 
-A pull request that changes what users get adds a changeset (`pnpm changeset`). When it merges, the Release workflow opens or updates the "Version Packages" pull request; merging that one publishes only the bumped packages to `latest`. `@mushinjs/core` and `@mushinjs/cli` share one version, while all plugins and other packages version independently. See `.changeset/README.md`. Publishing uses npm Trusted Publishing, so the repository holds no npm token: a new package must be published once by hand and then given this repository and `release.yml` as its trusted publisher on npmjs.com.
+Run `pnpm changeset` for user-facing changes. To release, run `pnpm changeset version` and `pnpm install` locally, review the changes, then commit and push to `main`. The Release workflow publishes missing versions to `latest` once all changesets have been consumed. `@mushinjs/core` and `@mushinjs/cli` share one version. Plugins and other packages version independently. See [the release guide](.changeset/README.md) for the npm Trusted Publishing setup.
 
 | Package | Role |
 | --- | --- |
