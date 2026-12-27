@@ -177,9 +177,8 @@ pre.json {
   word-break: break-word;
 }
 
-/* The indigo logo needs more light on dark backgrounds. */
-html[data-theme='dark'] img[src='/logo.png'] {
-  filter: brightness(1.9) saturate(0.85);
+img[src='/logo.png'] {
+  border-radius: 25%;
 }
 
 .fairy-highlight {

@@ -1,4 +1,4 @@
-# Mushin.js 無心
+# <img src="packages/shared/dashboard/public/logo.png" width="40" height="40" align="middle" alt=""> Mushin.js 無心
 
 An AI-native chatbot framework where everything is a plugin. Describe what you want, in plain words, and the built-in Fairy sets it up: providers, bots, plugins and pages in the dashboard.
 
