@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { appPackageManager, appPackages, newPlugin, upgradeCommand, upgradeTag } from '../src/scaffold'
+import { appPackageManager, appPackages, CLI_VERSION, newPlugin, upgradeCommand, upgradeTag } from '../src/scaffold'
 import { startInstance, type TestInstance } from './helpers/instance'
 
 // Inside the repository's node_modules, so a local plugin finds @mushinjs/core the way it does in an app.
@@ -27,6 +27,9 @@ describe('mushin new plugin', () => {
     const baseDir = await tempDir()
     const created = await newPlugin(baseDir, 'hello-world')
     expect(created).toMatchObject({ package: 'mushin-plugin-hello-world', added: true })
+    const manifest = JSON.parse(await readFile(join(created.dir, 'package.json'), 'utf8'))
+    expect(manifest.mushin.requires.mushin).toBe(`^${CLI_VERSION}`)
+    expect(manifest.peerDependencies['@mushinjs/core']).toBe(`^${CLI_VERSION}`)
     const config = JSON.parse(await readFile(join(baseDir, 'mushin.config.json'), 'utf8'))
     expect(config.plugins.at(-1)).toEqual({ id: 'hello-world', package: 'mushin-plugin-hello-world', enabled: true, config: {} })
     expect(config.plugins.some((entry: any) => entry.package === '@mushinjs/plugin-console')).toBe(true)

@@ -1,6 +1,6 @@
 {
   "name": "@mushinjs/bot-plugin-companion",
-  "version": "1.0.0",
+  "version": "0.4.0",
   "description": "Companion bot plugin: chats in groups like a member, deciding for itself when to speak",
   "type": "module",
   "license": "MIT",
@@ -44,7 +44,7 @@
       "zh-CN": "像群友一样看群聊：等对方说完，自己判断要不要说话，分几条短消息回复"
     },
     "requires": {
-      "mushin": "^1.0.0",
+      "mushin": "^0.4.0",
       "plugins": {
         "@mushinjs/plugin-bots": "*",
         "@mushinjs/plugin-providers": "*"
@@ -62,12 +62,12 @@
     "minato": "catalog:"
   },
   "peerDependencies": {
-    "@mushinjs/core": "^1.0.0",
-    "@mushinjs/plugin-bots": "^1.0.0",
-    "@mushinjs/plugin-database": "^1.0.0",
-    "@mushinjs/plugin-flows": "^1.0.0",
-    "@mushinjs/plugin-personas": "^1.0.0",
-    "@mushinjs/plugin-providers": "^1.0.0"
+    "@mushinjs/core": "^0.4.0",
+    "@mushinjs/plugin-bots": "^0.4.0",
+    "@mushinjs/plugin-database": "^0.4.0",
+    "@mushinjs/plugin-flows": "^0.4.0",
+    "@mushinjs/plugin-personas": "^0.4.0",
+    "@mushinjs/plugin-providers": "^0.4.0"
   },
   "peerDependenciesMeta": {
     "@mushinjs/plugin-database": {

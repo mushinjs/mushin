@@ -1,6 +1,6 @@
 {
   "name": "@mushinjs/plugin-storage",
-  "version": "1.0.0",
+  "version": "0.4.0",
   "description": "JSON document storage",
   "type": "module",
   "license": "MIT",
@@ -45,11 +45,11 @@
       "storage"
     ],
     "requires": {
-      "mushin": "^1.0.0"
+      "mushin": "^0.4.0"
     }
   },
   "peerDependencies": {
-    "@mushinjs/core": "^1.0.0"
+    "@mushinjs/core": "^0.4.0"
   },
   "devDependencies": {
     "@mushinjs/core": "workspace:*"

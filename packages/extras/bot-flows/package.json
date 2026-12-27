@@ -1,6 +1,6 @@
 {
   "name": "@mushinjs/bot-plugin-flows",
-  "version": "1.0.0",
+  "version": "0.4.0",
   "description": "Runs the conversation flows attached to a bot",
   "type": "module",
   "license": "MIT",
@@ -45,7 +45,7 @@
       "zh-CN": "运行绑定到此机器人的流程，先于其他插件处理消息"
     },
     "requires": {
-      "mushin": "^1.0.0",
+      "mushin": "^0.4.0",
       "plugins": {
         "@mushinjs/plugin-bots": "*",
         "@mushinjs/plugin-flows": "*"
@@ -53,9 +53,9 @@
     }
   },
   "peerDependencies": {
-    "@mushinjs/core": "^1.0.0",
-    "@mushinjs/plugin-bots": "^1.0.0",
-    "@mushinjs/plugin-flows": "^1.0.0"
+    "@mushinjs/core": "^0.4.0",
+    "@mushinjs/plugin-bots": "^0.4.0",
+    "@mushinjs/plugin-flows": "^0.4.0"
   },
   "devDependencies": {
     "@mushinjs/core": "workspace:*",

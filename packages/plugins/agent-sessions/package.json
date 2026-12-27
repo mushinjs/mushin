@@ -1,6 +1,6 @@
 {
   "name": "@mushinjs/plugin-agent-sessions",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Manage external agent sessions, queues, and permission requests",
   "type": "module",
   "license": "MIT",
@@ -44,7 +44,7 @@
       "agentSessions"
     ],
     "requires": {
-      "mushin": "^1.0.0",
+      "mushin": "^0.4.0 || ^1.0.0",
       "plugins": {
         "@mushinjs/plugin-storage": "*"
       }
@@ -59,9 +59,9 @@
     ]
   },
   "peerDependencies": {
-    "@mushinjs/core": "^1.0.0",
-    "@mushinjs/plugin-flows": "^1.0.0",
-    "@mushinjs/plugin-storage": "^1.0.0"
+    "@mushinjs/core": "^0.4.0 || ^1.0.0",
+    "@mushinjs/plugin-flows": "^0.4.0 || ^1.0.0",
+    "@mushinjs/plugin-storage": "^0.4.0 || ^1.0.0"
   },
   "peerDependenciesMeta": {
     "@mushinjs/plugin-flows": {

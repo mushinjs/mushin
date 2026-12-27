@@ -33,9 +33,10 @@ export function pluginFiles(name: string): Record<string, string> {
         kind: 'app',
         category: 'feature',
         displayName: { en: title(name) },
+        requires: { mushin: `^${CLI_VERSION}` },
         description: { en: `Adds the ${action} action. Replace this with what the plugin does.` },
       },
-      peerDependencies: { '@mushinjs/core': '^1.0.0' },
+      peerDependencies: { '@mushinjs/core': `^${CLI_VERSION}` },
     }, null, 2) + '\n',
     'src/index.ts': `import { type Context, field, z } from '@mushinjs/core'
 

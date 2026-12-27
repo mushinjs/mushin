@@ -45,14 +45,33 @@ async function onNpm(name: string, version?: string) {
   }
 }
 
-/** Registry processing can take several minutes after a successful publish. */
-async function waitForVersion(name: string, version: string) {
+/** A new 0.x version must be installed by default even when the registry also has 1.x. */
+async function waitForLatest(name: string, version: string) {
   const deadline = Date.now() + 10 * 60_000
   for (;;) {
-    if (await onNpm(name, version)) return true
+    try {
+      const response = await fetch(packageUrl(name), {
+        headers: { accept: 'application/vnd.npm.install-v1+json', 'cache-control': 'no-cache' },
+        signal: AbortSignal.timeout(20_000),
+      })
+      if (response.ok) {
+        const doc = await response.json() as { 'dist-tags'?: Record<string, string>; versions?: Record<string, unknown> }
+        if (doc['dist-tags']?.latest === version && doc.versions?.[version]) return true
+      }
+    } catch {
+      // Registry processing and transient network failures can delay visibility.
+    }
     if (Date.now() >= deadline) return false
     await new Promise((done) => setTimeout(done, 15_000))
   }
+}
+
+async function verifyLatest(batch: { name: string; version: string }[]) {
+  const absent: string[] = []
+  await Promise.all(batch.map(async ({ name, version }) => {
+    if (!(await waitForLatest(name, version))) absent.push(`${name}@${version}`)
+  }))
+  if (absent.length) throw new Error(`npm latest does not point to ${absent.join(', ')}`)
 }
 
 const packages = listWorkspacePackages().filter((pkg) => !pkg.private)
@@ -95,22 +114,16 @@ if (pendingOthers.length) {
     writeFileSync(manifest, JSON.stringify({ ...JSON.parse(original), private: true }, null, 2) + '\n')
   }
   try {
-    await run('pnpm', ['changeset', 'publish'])
+    await run('pnpm', ['changeset', 'publish', '--tag', 'latest'])
   } finally {
     if (manifest && original) writeFileSync(manifest, original)
   }
 }
+await verifyLatest(pendingOthers)
 
 // 4. If create-mushin is pending, wait for npm to list the other newly published packages first,
 //    then publish create-mushin via changeset publish (same OIDC/provenance path and git tagging).
 if (pendingCreate) {
-  const absent: string[] = []
-  await Promise.all(pendingOthers.map(async (pkg) => {
-    if (!(await waitForVersion(pkg.name, pkg.version))) absent.push(`${pkg.name}@${pkg.version}`)
-  }))
-  if (absent.length) {
-    console.error(['npm does not have these versions, so create-mushin was not published:', ...absent.map((id) => `  ${id}`)].join('\n'))
-    process.exit(1)
-  }
-  await run('pnpm', ['changeset', 'publish'])
+  await run('pnpm', ['changeset', 'publish', '--tag', 'latest'])
+  await verifyLatest([pendingCreate])
 }

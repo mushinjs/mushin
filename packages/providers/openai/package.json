@@ -1,6 +1,6 @@
 {
   "name": "@mushinjs/plugin-provider-openai",
-  "version": "1.1.0",
+  "version": "0.4.0",
   "description": "OpenAI-compatible provider type",
   "type": "module",
   "license": "MIT",
@@ -41,7 +41,7 @@
       "zh-CN": "支持 OpenAI、Azure OpenAI、DeepSeek、Moonshot、通义千问、硅基流动、OpenRouter、智谱 GLM、豆包、千帆、混元、MiniMax、阶跃星辰、xAI、Groq、Mistral、Gemini、Together、Ollama、LM Studio、vLLM"
     },
     "requires": {
-      "mushin": "^1.0.0",
+      "mushin": "^0.4.0",
       "plugins": {
         "@mushinjs/plugin-providers": "*"
       }
@@ -51,7 +51,7 @@
     "openai": "catalog:"
   },
   "peerDependencies": {
-    "@mushinjs/core": "^1.0.0",
+    "@mushinjs/core": "^0.4.0",
     "@mushinjs/plugin-providers": "workspace:^"
   },
   "devDependencies": {

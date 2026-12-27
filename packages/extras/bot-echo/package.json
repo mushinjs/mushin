@@ -1,6 +1,6 @@
 {
   "name": "@mushinjs/bot-plugin-echo",
-  "version": "1.0.0",
+  "version": "0.4.0",
   "description": "Echo bot plugin: the minimal example",
   "type": "module",
   "license": "MIT",
@@ -44,15 +44,15 @@
       "zh-CN": "收到「echo 内容」时原样回复内容"
     },
     "requires": {
-      "mushin": "^1.0.0",
+      "mushin": "^0.4.0",
       "plugins": {
         "@mushinjs/plugin-bots": "*"
       }
     }
   },
   "peerDependencies": {
-    "@mushinjs/core": "^1.0.0",
-    "@mushinjs/plugin-bots": "^1.0.0"
+    "@mushinjs/core": "^0.4.0",
+    "@mushinjs/plugin-bots": "^0.4.0"
   },
   "devDependencies": {
     "@mushinjs/core": "workspace:*",

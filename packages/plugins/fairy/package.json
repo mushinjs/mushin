@@ -1,6 +1,6 @@
 {
   "name": "@mushinjs/plugin-fairy",
-  "version": "1.1.0",
+  "version": "0.4.0",
   "description": "Fairy, the assistant built into Mushin.js",
   "type": "module",
   "license": "MIT",
@@ -44,7 +44,7 @@
       "fairy"
     ],
     "requires": {
-      "mushin": "^1.0.0",
+      "mushin": "^0.4.0",
       "plugins": {
         "@mushinjs/plugin-storage": "*",
         "@mushinjs/plugin-providers": "*"
@@ -57,8 +57,8 @@
     }
   },
   "peerDependencies": {
-    "@mushinjs/core": "^1.0.0",
-    "@mushinjs/plugin-storage": "^1.0.0",
+    "@mushinjs/core": "^0.4.0",
+    "@mushinjs/plugin-storage": "^0.4.0",
     "@mushinjs/plugin-providers": "workspace:^"
   },
   "devDependencies": {

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Actions, Context } from '@mushinjs/core'
+import { Actions, Context, MUSHIN_VERSION } from '@mushinjs/core'
 import {
   type AgentAuditEntry, type AgentEvent, type AgentSessionKey, type AgentTurnOptions, AgentSessionsService,
 } from '@mushinjs/plugin-agent-sessions'
@@ -101,7 +101,7 @@ describe('Antigravity ACP sessions', () => {
     expect(messages.map(m => m.method)).toEqual(['spawn', 'initialize', 'session/new', 'session/set_mode',
       'session/set_model', 'session/set_config_option', 'session/prompt', 'finished'])
     expect(messages.slice(1, 7).map(m => m.params)).toEqual([
-      { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'mushin', version: '1.0.0' } },
+      { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'mushin', version: MUSHIN_VERSION } },
       { cwd, mcpServers: [] }, { sessionId, modeId: 'plan' }, { sessionId, modelId: 'model-a' },
       { sessionId, configId: 'thought_level', value: 'high' }, { sessionId, prompt: [{ type: 'text', text: 'hello' }] },
     ])

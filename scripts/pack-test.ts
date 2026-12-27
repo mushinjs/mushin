@@ -12,6 +12,7 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { createServer as createHttpServer } from 'node:http'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -30,10 +31,10 @@ function fail(text: string): never {
   throw new Error(text)
 }
 
-function run(command: string, args: string[], cwd: string) {
+function run(command: string, args: string[], cwd: string, env = process.env) {
   return new Promise<string>((done, reject) => {
     // npm and pnpm are .cmd files on Windows, which only start through a shell.
-    const child = spawn(command, args, { cwd, shell: process.platform === 'win32', stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(command, args, { cwd, env, shell: process.platform === 'win32', stdio: ['ignore', 'pipe', 'pipe'] })
     let output = ''
     child.stdout.on('data', (chunk) => output += chunk)
     child.stderr.on('data', (chunk) => output += chunk)
@@ -83,6 +84,33 @@ function findPackages(nodeModules: string, name: string): string[] {
 // --- 1. Pack and install ---------------------------------------------------------------------------------
 
 const packages = listWorkspacePackages(root).filter((item) => !item.private)
+
+// Before publishing, npm may still advertise 1.x. Serve the versions we are about to
+// publish to the creator only, then check the ranges before substituting tarballs.
+async function scaffold(createBin: string, dir: string, pm: string) {
+  const registry = createHttpServer((request, response) => {
+    const name = decodeURIComponent(request.url!.slice(1))
+    const pkg = packages.find((item) => item.name === name)
+    if (!pkg) return response.writeHead(404).end()
+    response.setHeader('content-type', 'application/json')
+    response.end(JSON.stringify({
+      'dist-tags': { latest: pkg.version },
+      versions: { '1.1.0': {}, [pkg.version]: {} },
+    }))
+  })
+  await new Promise<void>((resolve, reject) => {
+    registry.once('error', reject)
+    registry.listen(0, '127.0.0.1', resolve)
+  })
+  try {
+    const port = (registry.address() as { port: number }).port
+    await run(process.execPath, [createBin, dir, '--no-install', '--pm', pm], work, {
+      ...process.env, npm_config_registry: `http://127.0.0.1:${port}/`,
+    })
+  } finally {
+    registry.close()
+  }
+}
 
 for (const { dir, pkg } of packages) {
   const built = pkg.publishConfig?.exports?.['.']?.import
@@ -289,11 +317,16 @@ export function apply(ctx: Context): void {
   for (const pm of ['npm', 'pnpm'] as const) {
     step(`Creating an app with create-mushin and installing it with ${pm}`)
     const dir = join(work, `${pm}-app`)
-    await run(process.execPath, [createBin, dir, '--no-install', '--pm', pm], work)
+    await scaffold(createBin, dir, pm)
     // Point every local @mushinjs/* package at its packed tarball.
     const pkgFile = join(dir, 'package.json')
     const pkg = JSON.parse(await readFile(pkgFile, 'utf8'))
-    for (const name of Object.keys(pkg.dependencies)) if (files[name]) pkg.dependencies[name] = spec(name)
+    for (const name of Object.keys(pkg.dependencies)) {
+      if (!files[name]) continue
+      const expected = '^' + packages.find((item) => item.name === name)!.version
+      if (pkg.dependencies[name] !== expected) fail(`create-mushin selected ${name}@${pkg.dependencies[name]}, expected ${expected}`)
+      pkg.dependencies[name] = spec(name)
+    }
     const overrides = Object.fromEntries(Object.keys(files).filter((name) => name !== 'create-mushin').map((name) => [name, spec(name)]))
     if (pm === 'npm') {
       pkg.overrides = overrides

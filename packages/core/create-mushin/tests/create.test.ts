@@ -109,11 +109,27 @@ describe('create-mushin', () => {
     })
 
     it('does not require every default plugin to share a new CLI version when offline', async () => {
-      const result = await resolveVersions({ version: '1.1.0', packument: async () => { throw new Error('offline') } })
+      const result = await resolveVersions({ version: '0.4.1', packument: async () => { throw new Error('offline') } })
       const files = appFiles('offline', result.version, 'npm', result.plugins)
       expect(JSON.parse(files['package.json']).dependencies).toMatchObject({
-        '@mushinjs/cli': '^1.1.0', '@mushinjs/core': '^1.1.0',
-        '@mushinjs/plugin-storage': '^1.0.0', '@mushinjs/plugin-market': '^1.0.0',
+        '@mushinjs/cli': '^0.4.1', '@mushinjs/core': '^0.4.1',
+        '@mushinjs/plugin-storage': '^0.4.0', '@mushinjs/plugin-market': '^0.4.0',
+      })
+    })
+
+    it('ignores historical 1.x releases when tags are stale or missing', async () => {
+      const result = await resolveVersions({
+        version: '0.4.2',
+        packument: async (name) => ({
+          tags: { latest: '1.1.0' },
+          versions: name.endsWith('storage') ? ['1.0.0'] : ['0.3.0', '0.4.1', '1.1.0'],
+        }),
+      })
+      expect(result.version).toBe('0.4.1')
+      expect(result.plugins).toEqual({
+        '@mushinjs/plugin-storage': '0.4.0',
+        '@mushinjs/plugin-market': '0.4.1',
+        '@mushinjs/plugin-console': '0.4.1',
       })
     })
 

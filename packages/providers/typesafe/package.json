@@ -1,6 +1,6 @@
 {
   "name": "@mushinjs/plugin-provider-typesafe",
-  "version": "1.0.0",
+  "version": "0.4.0",
   "description": "TypeSafe Jev decision provider type",
   "type": "module",
   "license": "MIT",
@@ -41,15 +41,15 @@
       "zh-CN": "TypeSafe Jev 决策模型：通过 providers.decide 得到判断概率、选项、评分与图像定位框"
     },
     "requires": {
-      "mushin": "^1.0.0",
+      "mushin": "^0.4.0",
       "plugins": {
         "@mushinjs/plugin-providers": "*"
       }
     }
   },
   "peerDependencies": {
-    "@mushinjs/core": "^1.0.0",
-    "@mushinjs/plugin-providers": "^1.0.0"
+    "@mushinjs/core": "^0.4.0",
+    "@mushinjs/plugin-providers": "^0.4.0"
   },
   "devDependencies": {
     "@mushinjs/core": "workspace:*",

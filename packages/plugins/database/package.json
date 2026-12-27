@@ -1,6 +1,6 @@
 {
   "name": "@mushinjs/plugin-database",
-  "version": "1.0.0",
+  "version": "0.4.0",
   "description": "A database for plugins, SQLite by default",
   "type": "module",
   "license": "MIT",
@@ -45,7 +45,7 @@
       "model"
     ],
     "requires": {
-      "mushin": "^1.0.0"
+      "mushin": "^0.4.0"
     }
   },
   "dependencies": {
@@ -55,7 +55,7 @@
     "minato": "catalog:"
   },
   "peerDependencies": {
-    "@mushinjs/core": "^1.0.0"
+    "@mushinjs/core": "^0.4.0"
   },
   "devDependencies": {
     "@mushinjs/core": "workspace:*"

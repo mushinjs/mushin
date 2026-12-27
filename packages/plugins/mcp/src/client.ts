@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process'
+import { MUSHIN_VERSION } from '@mushinjs/core'
 
 /** The protocol version this client asks for; servers answer with the one they speak. */
 export const PROTOCOL_VERSION = '2025-06-18'
@@ -225,7 +226,7 @@ export class McpClient {
     const result = await this.request('initialize', {
       protocolVersion: PROTOCOL_VERSION,
       capabilities: {},
-      clientInfo: { name: 'mushin', title: 'Mushin.js', version: '0.1.0' },
+      clientInfo: { name: 'mushin', title: 'Mushin.js', version: MUSHIN_VERSION },
     })
     this.server = result?.serverInfo
     this.instructions = result?.instructions

@@ -13,7 +13,7 @@ export function detectPackageManager(userAgent = process.env.npm_config_user_age
   return userAgent.startsWith('pnpm') ? 'pnpm' : 'npm'
 }
 
-/** The version range the app depends on: takes compatible updates within the major version. */
+/** Caret ranges accept patch updates within each 0.x minor. */
 export function dependencyRange(version = VERSION) {
   return version.startsWith('^') || version.startsWith('~') ? version : `^${version}`
 }
@@ -71,7 +71,7 @@ export const DEFAULT_PLUGINS = [
 ] as const
 
 // Plugins have independent versions. A new CLI release does not imply a new storage or market release.
-const pluginFloor = '1.0.0'
+const pluginFloor = '0.4.0'
 
 /**
  * Resolves the latest published versions of the core packages (`@mushinjs/cli` + `@mushinjs/core`, which share
@@ -80,6 +80,10 @@ const pluginFloor = '1.0.0'
  */
 export async function resolveVersions(options: { version?: string; packument?: (name: string) => Promise<Packument> } = {}) {
   const fallback = options.version ?? VERSION
+  // Older 1.x releases sort above the active 0.x line. A stale mirror must not mix the two.
+  const onActiveLine = (v: string) => !fallback.startsWith('0.') ||
+    (v.startsWith('0.') && compareVersions(v, pluginFloor) >= 0)
+  const newest = (versions: string[]) => versions.filter((v) => !v.includes('-') && onActiveLine(v)).sort(compareVersions).at(-1)
   const lookup = options.packument ?? ((name: string) => fetchPackument(name))
   const warnings: string[] = []
   let coreDocs: Packument[]
@@ -92,7 +96,7 @@ export async function resolveVersions(options: { version?: string; packument?: (
       warning: `Could not check the versions on the registry (${(error as Error).message}); using ${fallback}.`,
     }
   }
-  const everywhere = (candidate?: string) => !!candidate && coreDocs.every((doc) => doc.versions.includes(candidate))
+  const everywhere = (candidate?: string) => !!candidate && onActiveLine(candidate) && coreDocs.every((doc) => doc.versions.includes(candidate))
   const cliLatest = coreDocs[0]!.tags.latest
   let coreVersion: string | undefined
   if (everywhere(cliLatest)) coreVersion = cliLatest
@@ -103,8 +107,7 @@ export async function resolveVersions(options: { version?: string; packument?: (
     }
   } else {
     // Pick the newest version present in both core packages.
-    const common = coreDocs[0]!.versions.filter((v) => !v.includes('-') && everywhere(v)).sort(compareVersions)
-    coreVersion = common.at(-1)
+    coreVersion = newest(coreDocs[0]!.versions.filter(everywhere))
     if (coreVersion) {
       warnings.push(`Mushin.js ${cliLatest ?? fallback} is not fully published on the registry; using ${coreVersion} instead.`)
     }
@@ -117,7 +120,8 @@ export async function resolveVersions(options: { version?: string; packument?: (
   await Promise.all(DEFAULT_PLUGINS.map(async (name) => {
     try {
       const doc = await lookup(name)
-      plugins[name] = doc.tags.latest ?? doc.versions.filter((v) => !v.includes('-')).sort(compareVersions).at(-1) ?? pluginFloor
+      const latest = doc.tags.latest
+      plugins[name] = latest && onActiveLine(latest) ? latest : newest(doc.versions) ?? pluginFloor
     } catch {
       plugins[name] = pluginFloor
     }

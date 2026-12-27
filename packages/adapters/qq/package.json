@@ -1,6 +1,6 @@
 {
   "name": "@mushinjs/plugin-adapter-qq",
-  "version": "1.0.1",
+  "version": "0.4.0",
   "description": "QQ official bot adapter (WebSocket and webhook)",
   "type": "module",
   "license": "MIT",
@@ -41,7 +41,7 @@
       "zh-CN": "通过 WebSocket 或 Webhook 连接在 QQ 开放平台注册的官方机器人"
     },
     "requires": {
-      "mushin": "^1.0.0",
+      "mushin": "^0.4.0",
       "plugins": {
         "@mushinjs/plugin-bots": "*",
         "@cordisjs/plugin-server": "*"
@@ -53,8 +53,8 @@
     "ws": "catalog:"
   },
   "peerDependencies": {
-    "@mushinjs/core": "^1.0.0",
-    "@mushinjs/plugin-bots": "^1.0.0"
+    "@mushinjs/core": "^0.4.0",
+    "@mushinjs/plugin-bots": "^0.4.0"
   },
   "devDependencies": {
     "@mushinjs/core": "workspace:*",

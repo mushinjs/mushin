@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { MushinError, z } from '@mushinjs/core'
+import { MUSHIN_VERSION, MushinError, z } from '@mushinjs/core'
 import {
   type AgentAttachment, type AgentEvent, type AgentMessageInput, type AgentPermissionDecision,
   type AgentSessionClient, type AgentSessionOptions, assertSafeWorkspacePath,
@@ -270,7 +270,7 @@ export class AntigravityAcpClient implements AgentSessionClient {
       })
       this.transport = rpc
       const result = await rpc.request('initialize', {
-        protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'mushin', version: '1.0.0' },
+        protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'mushin', version: MUSHIN_VERSION },
       })
       const parsed = handshake.safeParse(result)
       if (!parsed.success) throw new JsonRpcError(-32603, 'Invalid ACP v1 initialize response')

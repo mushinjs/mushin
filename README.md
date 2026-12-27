@@ -22,12 +22,20 @@ Mushin.js is built on [Cordis](https://github.com/cordiverse/cordis). The MVP sh
 
 The plugin marketplace is designed but not built yet; see [docs/architecture.md](docs/architecture.md).
 
+## Moving from 1.x to 0.4
+
+Mushin.js 0.4.0 continues from the 1.1.0 codebase. The project is back on 0.x while the plugin API evolves. Minor releases may break compatibility. Official plugins keep their own version numbers.
+
+New apps follow the npm `latest` tag. Existing 1.x releases remain available. To stay on 1.x, keep your version ranges and lockfile and avoid `mushin upgrade`, which explicitly installs `latest`.
+
+To switch, stop the app and back up its directory, including `.env`, `data/`, configuration and lockfile. Check that third-party and local plugins support 0.4, including their `mushin.requires.mushin` and `@mushinjs/core` peer ranges. Then run `npm run upgrade` or `pnpm run upgrade` to move the CLI, core and installed official plugins together. Run `npm run typecheck` and start the app to verify your plugins before resuming traffic.
+
 ## Quick start
 
 You need Node.js 22.13 or later. Create an app and start it:
 
 ```sh
-npm create mushin my-bot     # or: pnpm create mushin my-bot
+npm create mushin@latest my-bot     # or: pnpm create mushin@latest my-bot
 cd my-bot
 npm start
 ```

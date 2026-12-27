@@ -1,6 +1,6 @@
 {
   "name": "@mushinjs/plugin-adapter-onebot",
-  "version": "1.0.1",
+  "version": "0.4.0",
   "description": "OneBot v11 adapter",
   "type": "module",
   "license": "MIT",
@@ -41,7 +41,7 @@
       "zh-CN": "将机器人连接到任意 OneBot v11 实现，如 NapCat、Lagrange、LLOneBot"
     },
     "requires": {
-      "mushin": "^1.0.0",
+      "mushin": "^0.4.0",
       "plugins": {
         "@mushinjs/plugin-bots": "*",
         "@cordisjs/plugin-server": "*"
@@ -61,9 +61,9 @@
     "ws": "catalog:"
   },
   "peerDependencies": {
-    "@mushinjs/core": "^1.0.0",
-    "@mushinjs/plugin-bots": "^1.0.0",
-    "@mushinjs/plugin-flows": "^1.0.0"
+    "@mushinjs/core": "^0.4.0",
+    "@mushinjs/plugin-bots": "^0.4.0",
+    "@mushinjs/plugin-flows": "^0.4.0"
   },
   "peerDependenciesMeta": {
     "@mushinjs/plugin-flows": {

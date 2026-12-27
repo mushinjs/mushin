@@ -1,6 +1,6 @@
 {
   "name": "@mushinjs/plugin-provider-chatgpt",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "ChatGPT subscription provider with Sign in with ChatGPT",
   "type": "module",
   "license": "MIT",
@@ -41,7 +41,7 @@
       "zh-CN": "使用 ChatGPT 账号登录并通过订阅进行对话"
     },
     "requires": {
-      "mushin": "^1.0.0",
+      "mushin": "^0.4.0 || ^1.0.0",
       "plugins": {
         "@mushinjs/plugin-providers": "*",
         "@mushinjs/plugin-storage": "*"
@@ -49,9 +49,9 @@
     }
   },
   "peerDependencies": {
-    "@mushinjs/core": "^1.0.0",
-    "@mushinjs/plugin-providers": "workspace:^",
-    "@mushinjs/plugin-storage": "^1.0.0"
+    "@mushinjs/core": "^0.4.0 || ^1.0.0",
+    "@mushinjs/plugin-providers": "^0.4.0 || ^1.1.0",
+    "@mushinjs/plugin-storage": "^0.4.0 || ^1.0.0"
   },
   "devDependencies": {
     "@mushinjs/core": "workspace:*",

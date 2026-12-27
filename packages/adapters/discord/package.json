@@ -1,6 +1,6 @@
 {
   "name": "@mushinjs/plugin-adapter-discord",
-  "version": "1.0.0",
+  "version": "0.4.0",
   "description": "Discord bot adapter (gateway)",
   "type": "module",
   "license": "MIT",
@@ -41,7 +41,7 @@
       "zh-CN": "通过 Discord 网关连接 Discord 机器人"
     },
     "requires": {
-      "mushin": "^1.0.0",
+      "mushin": "^0.4.0",
       "plugins": {
         "@mushinjs/plugin-bots": "*"
       }
@@ -51,8 +51,8 @@
     "ws": "catalog:"
   },
   "peerDependencies": {
-    "@mushinjs/core": "^1.0.0",
-    "@mushinjs/plugin-bots": "^1.0.0"
+    "@mushinjs/core": "^0.4.0",
+    "@mushinjs/plugin-bots": "^0.4.0"
   },
   "devDependencies": {
     "@mushinjs/core": "workspace:*",
